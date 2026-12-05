@@ -1,0 +1,1726 @@
+<!doctype html>
+<!--
+  RID Observer — single-file PWA companion app for an ASTM F3411-22a Remote ID tracker fleet.
+  Implements the companion-app-brief.md contract:
+  - MQTT (WebSocket) is the primary feed; BLE legacy-advertisement decoding via Chrome's
+    experimental requestLEScan is optional and hidden with an explanation where unsupported.
+  - Multi-device: one record per topic-id, MQTT+BLE joined by UAS ID, provenance labels.
+  - Commands (get/set/clear) with client-side validation, one in flight per device, ack matching.
+  - English + Persian (فارسی) UI, RTL-aware, selectable in Settings.
+
+  DEPLOY: host this file on any HTTPS server (the included harness/broker.js can serve it too).
+  Android Chrome shows "Install app"; iOS: Safari → Share → Add to Home Screen.
+  Browser limits (unchanged): broker must expose WebSockets (wss:// on HTTPS pages);
+  BLE LE scan is Chrome-only behind an experimental flag; no BLE on iOS at all.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0f14">
+<meta name="description" content="Remote ID observer PWA: ASTM F3411-22a fleet over MQTT + BLE, live map, commands. English / فارسی.">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="RID">
+<title>RID Observer</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
+<style>
+:root{--bg:#0b0f14;--panel:#131a24;--panel2:#1a2432;--line:#243146;--text:#e9eef6;--mut:#8ba0b6;--acc:#4da3ff;--ok:#31d07e;--warn:#f5b83d;--bad:#ff6161;--r:14px}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{background:#070a0f;color:var(--text);font-family:system-ui,-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.45;-webkit-text-size-adjust:100%}
+[dir=rtl] body{font-size:15px}
+#app{max-width:640px;margin:0 auto;min-height:100dvh;display:flex;flex-direction:column;background:var(--bg);border-left:1px solid var(--line);border-right:1px solid var(--line)}
+header{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:6px;padding:10px;padding-top:max(10px,env(safe-area-inset-top));background:rgba(11,15,20,.93);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+header h1{font-size:clamp(.9rem,2.6vw,1.1rem);margin:0 auto 0 0;font-weight:650;white-space:nowrap;min-width:0;overflow:hidden;text-overflow:ellipsis}
+[dir=rtl] header h1{margin:0 0 0 auto}
+.chip{display:inline-flex;align-items:center;gap:4px;font-size:10.5px;color:var(--mut);background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:3px 7px;flex:none}
+.chip.badge{position:relative;color:var(--warn);border-color:#6b5420;cursor:pointer}
+.chip.badge b{font-weight:700}
+.dot{width:9px;height:9px;border-radius:50%;background:#5b6b7d;display:inline-block;flex:none}
+.dot.ok{background:var(--ok);box-shadow:0 0 6px var(--ok)}
+.dot.warn{background:var(--warn)}
+.dot.bad{background:var(--bad)}
+.dot.off{background:#5b6b7d}
+.iconbtn{background:var(--panel);border:1px solid var(--line);color:var(--text);border-radius:10px;padding:5px;cursor:pointer;width:30px;height:30px;display:inline-flex;align-items:center;justify-content:center;flex:none}
+.iconbtn svg{width:17px;height:17px}
+.iconbtn:hover{border-color:var(--acc)}
+main{flex:1;padding:12px 12px 16px}
+.view{display:none}
+.view.active{display:block;animation:fade .18s ease}
+@keyframes fade{from{opacity:.4}to{opacity:1}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:12px 14px;margin:0 0 12px}
+.card h3{margin:0 0 10px;font-size:12.5px;text-transform:uppercase;letter-spacing:.08em;color:var(--mut);font-weight:700}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+label.f{display:block;margin:0 0 8px}
+label.f>span{display:block;font-size:11.5px;color:var(--mut);margin-bottom:4px}
+input,select,textarea{width:100%;background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:10px;padding:9px 10px;font-size:14px;outline:none;font-family:inherit}
+input:focus,select:focus{border-color:var(--acc)}
+input[type=checkbox]{width:auto;accent-color:var(--acc)}
+.btn{background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:10px;padding:9px 13px;font-size:13.5px;cursor:pointer;font-weight:600;font-family:inherit}
+.btn:hover{border-color:var(--acc)}
+.btn.primary{background:var(--acc);border-color:var(--acc);color:#06121f}
+.btn.danger{background:transparent;border-color:#5a2b2b;color:var(--bad)}
+.btn.mini{padding:6px 10px;font-size:12px;border-radius:8px}
+.btn.on{border-color:var(--acc);color:var(--acc)}
+.btn:disabled{opacity:.5;cursor:default}
+.hint{color:var(--mut);font-size:12.5px;margin:6px 0;word-break:break-word}
+.mut{color:var(--mut)}
+.ltr{direction:ltr;unicode-bidi:isolate}
+.log{background:#0a0e13;border:1px solid var(--line);border-radius:10px;padding:8px 10px;font:11.5px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;max-height:220px;overflow:auto;white-space:pre-wrap;word-break:break-all;color:#b9c6d6;min-height:56px}
+.kv{display:flex;flex-direction:column;gap:4px}
+.kv-row{display:flex;justify-content:space-between;gap:10px;border-bottom:1px dashed #1e2a3a;padding:3px 0;font-size:13px}
+.kv-row span{color:var(--mut);flex:none}
+.kv-row b{font-weight:600;word-break:break-all;text-align:left;direction:ltr;unicode-bidi:isolate}
+[dir=rtl] .kv-row b{text-align:right}
+/* device list */
+.dcard{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:0 0 8px;cursor:pointer}
+.dcard:hover{border-color:var(--acc)}
+.dcard .d1{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.dcard .d1 b{font-size:13.5px;word-break:break-all}
+.dcard .d2{display:flex;gap:6px 14px;flex-wrap:wrap;font-size:11.5px;color:var(--mut);margin-top:5px}
+.pill{display:inline-block;border-radius:999px;padding:1px 9px;font-size:11px;font-weight:700;border:1px solid}
+.st0{color:#9fb0c3;border-color:#41506a;background:#1a2230}
+.st1{color:var(--ok);border-color:#1e5e3f;background:#12281d}
+.st2{color:var(--acc);border-color:#274b74;background:#122238}
+.st3{color:var(--bad);border-color:#6b2020;background:#2a1414}
+.st4{color:var(--warn);border-color:#6b5420;background:#2b2414}
+.fdot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#31d07e;margin-inline-end:4px}
+.fdot.stale{background:var(--warn)}
+.fdot.never{background:#5b6b7d}
+/* alerts */
+.alert{display:flex;gap:8px;align-items:flex-start;border-radius:10px;padding:8px 10px;font-size:12.5px;margin:0 0 6px;border:1px solid}
+.alert.warn{background:#2b2414;border-color:#6b5420;color:#ffd98a}
+.alert.bad{background:#2a1414;border-color:#6b2020;color:#ffb3b3}
+/* map */
+#map{height:clamp(320px,56vh,560px);border-radius:var(--r);border:1px solid var(--line);background:#0d1420;z-index:0}
+#det-map{height:clamp(220px,36vh,340px);border-radius:10px;border:1px solid var(--line);background:#0d1420;z-index:0}
+.mapbar{display:flex;gap:8px;margin:10px 0;flex-wrap:wrap}
+#map-info{font-size:12.5px;color:var(--mut)}
+.pulse-wrap{background:none;border:none}
+.ridmark{position:relative;display:flex;align-items:center;justify-content:center}
+.ridmark .ring{width:16px;height:16px;border-radius:50%;border:2.5px solid;background:rgba(11,15,20,.55);position:relative}
+.ridmark .ring.dim{opacity:.45;border-style:dashed}
+.ridmark .arrow{position:absolute;top:0;left:50%;transform-origin:50% 20px;width:0;height:0;border-inline:5px solid transparent;border-bottom:9px solid}
+.ridmark .lbl{position:absolute;top:18px;left:50%;transform:translateX(-50%);font:600 10px/1.2 system-ui;color:#fff;background:rgba(10,14,19,.75);padding:1px 5px;border-radius:6px;white-space:nowrap;direction:ltr}
+/* tables */
+.tbl-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:10px}
+table.tbl{border-collapse:collapse;width:100%;font-size:12.5px;min-width:520px}
+.tbl th{background:var(--panel2);color:var(--mut);text-align:start;font-size:11px;text-transform:uppercase;letter-spacing:.06em}
+.tbl th,.tbl td{padding:7px 9px;border-bottom:1px solid #1c2839;vertical-align:top}
+.tabs{display:flex;gap:8px;flex-wrap:wrap}
+.tabs .btn.on{color:var(--text);border-color:var(--acc);background:#14293f}
+nav#tabs{display:flex;border-top:1px solid var(--line);background:rgba(11,15,20,.95);backdrop-filter:blur(8px);padding:6px 4px max(6px,env(safe-area-inset-bottom));position:sticky;bottom:0;z-index:20}
+nav#tabs button{flex:1;background:none;border:none;color:var(--mut);display:flex;flex-direction:column;align-items:center;gap:3px;padding:7px 1px;font-size:10px;cursor:pointer;border-radius:10px;font-family:inherit;position:relative}
+nav#tabs button svg{width:20px;height:20px}
+nav#tabs button.on{color:var(--acc)}
+nav#tabs .navbadge{position:absolute;top:2px;inset-inline-end:14%;background:var(--bad);color:#fff;font-size:9.5px;font-weight:700;min-width:15px;border-radius:8px;padding:1px 4px;text-align:center}
+#toast{position:fixed;left:50%;transform:translateX(-50%) translateY(20px);bottom:calc(78px + env(safe-area-inset-bottom));max-width:min(92vw,520px);background:#1d2a3a;border:1px solid var(--line);color:var(--text);padding:10px 14px;border-radius:12px;font-size:13px;opacity:0;pointer-events:none;transition:.25s;z-index:99;box-shadow:0 8px 24px rgba(0,0,0,.4)}
+#toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+table.compat{width:100%;border-collapse:collapse;font-size:12.5px;min-width:440px}
+.compat th,.compat td{border-bottom:1px solid #1c2839;padding:7px 6px;text-align:start;vertical-align:top}
+.compat th{color:var(--mut);font-size:11px;text-transform:uppercase}
+.banner{background:#3a2b12;border:1px solid #6b5420;color:#ffd98a;border-radius:10px;padding:10px 12px;font-size:12.5px;margin:0 0 12px}
+.banner.bad{background:#3a1616;border-color:#6b2020;color:#ffb3b3}
+.errbox{background:#2a1414;border:1px solid #6b2020;color:#ffb3b3;border-radius:10px;padding:8px 10px;font-size:12.5px;margin:8px 0 0}
+.okbox{background:#12281d;border:1px solid #1e5e3f;color:#a9ecc8;border-radius:10px;padding:8px 10px;font-size:12.5px;margin:8px 0 0}
+.scanbox{position:relative;background:#000;border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
+#scan-video{display:block;width:100%;height:min(42vh,330px);object-fit:cover}
+.scanframe{position:absolute;left:8%;right:8%;top:16%;bottom:16%;border:2px solid rgba(77,163,255,.85);border-radius:12px;pointer-events:none;box-shadow:0 0 0 2000px rgba(0,0,0,.25)}
+code{background:var(--panel2);border-radius:6px;padding:1px 5px;font-size:12px;unicode-bidi:isolate}
+.backrow{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+.backrow h2{margin:0;font-size:15px;word-break:break-all}
+@media(min-width:700px){main{padding:16px}}
+</style>
+</head>
+<body>
+<div id="app">
+<header>
+  <h1 data-i18n="app.title">RID Observer</h1>
+  <span class="chip"><i id="dot-mqtt" class="dot off"></i>MQTT</span>
+  <span class="chip"><i id="dot-ble" class="dot off"></i>BLE</span>
+  <button class="chip badge" id="chip-alerts" style="display:none" data-nav="devices"><i class="dot warn"></i><b id="alert-count">0</b></button>
+  <button class="iconbtn" id="btn-install" style="display:none" title="Install" aria-label="Install"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v10m0 0 4-4m-4 4-4-4M5 19h14"/></svg></button>
+  <button class="iconbtn" id="btn-settings" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/></svg></button>
+</header>
+<main>
+
+<div class="view active" id="view-devices">
+  <div class="card" id="alert-card" style="display:none"><h3 data-i18n="alerts.h">Alerts</h3><div id="alert-list"></div></div>
+  <div class="card">
+    <div class="row" style="justify-content:space-between;margin-bottom:8px">
+      <h3 style="margin:0" data-i18n="dev.h">Devices</h3>
+      <div class="row" style="gap:6px">
+        <select id="dev-filter" style="width:auto;font-size:12px;padding:5px 8px">
+          <option value="all" data-i18n="flt.all">All</option>
+          <option value="air" data-i18n="flt.air">Airborne</option>
+          <option value="ground" data-i18n="flt.ground">Ground</option>
+          <option value="emerg" data-i18n="flt.emerg">Emergency</option>
+          <option value="live" data-i18n="flt.live">Broadcasting now</option>
+          <option value="stale" data-i18n="flt.stale">Stale</option>
+        </select>
+        <select id="dev-sort" style="width:auto;font-size:12px;padding:5px 8px">
+          <option value="fresh" data-i18n="srt.fresh">Newest first</option>
+          <option value="id" data-i18n="srt.id">By ID</option>
+          <option value="status" data-i18n="srt.status">By status</option>
+        </select>
+      </div>
+    </div>
+    <div id="dev-list"><p class="hint" data-i18n="dev.none">No devices heard yet — connect to the broker in Settings, or switch on the demo fleet.</p></div>
+  </div>
+  <div class="card">
+    <h3 data-i18n="feeds.h">Feed freshness</h3>
+    <div class="grid2">
+      <div class="scard"><i id="cd-broadcast" class="dot off"></i><div><b data-i18n="feed.broadcast">Remote ID broadcast</b><span id="sub-broadcast">—</span></div></div>
+      <div class="scard"><i id="cd-sensors" class="dot off"></i><div><b data-i18n="feed.sensors">Sensors (5 s)</b><span id="sub-sensors">—</span></div></div>
+      <div class="scard"><i id="cd-status" class="dot off"></i><div><b data-i18n="feed.status">Status (30 s)</b><span id="sub-status">—</span></div></div>
+      <div class="scard"><i id="cd-position" class="dot off"></i><div><b data-i18n="feed.position">Position events</b><span id="sub-position">—</span></div></div>
+    </div>
+    <p class="hint" data-i18n="feeds.note">A device can be online with no GNSS fix — a fresh status feed proves the link, not that Remote ID is on the air.</p>
+  </div>
+</div>
+
+<div class="view" id="view-map">
+  <div id="map"></div>
+  <div class="mapbar">
+    <button class="btn mini" id="btn-fitall" data-i18n="map.fitall">Fit all</button>
+    <button class="btn mini" id="btn-cleart" data-i18n="map.cleart">Clear tracks</button>
+  </div>
+  <p id="map-info" class="hint"></p>
+  <div class="banner" id="map-notiles" style="display:none" data-i18n="map.notiles">Basemap tiles unavailable (offline?) — aircraft markers still render live.</div>
+</div>
+
+<div class="view" id="view-rid">
+  <div class="banner bad" id="rid-noscan" style="display:none" data-i18n="rid.noscan">This browser cannot scan BLE advertisements. Remote ID over BLE needs Chrome on Android, or desktop Chrome with chrome://flags/#enable-experimental-web-platform-features — then “requestLEScan” appears. Everything else works from MQTT.</div>
+  <div class="card">
+    <h3 data-i18n="rid.h">BLE Remote ID scanner</h3>
+    <div id="rid-controls" style="display:none">
+      <div class="row">
+        <button class="btn primary" id="rid-start" data-i18n="rid.start">Start BLE scan</button>
+        <button class="btn danger" id="rid-stop" disabled data-i18n="rid.stop">Stop scan</button>
+        <span class="hint" id="rid-state"></span>
+      </div>
+      <p class="hint" data-i18n="rid.note">Decodes service data UUID 0xFFFA (app code 0x0D): one 25-byte ASTM F3411-22a message per advertisement, rotating Location → Basic ID → System, plus the vendor sensor frame (company 0xFFFF). Beacons whose UAS ID matches an MQTT device are joined to it automatically.</p>
+      <div id="rid-list"></div>
+      <div class="card" style="margin-top:10px;background:var(--panel2)">
+        <p class="hint" style="margin:0" data-i18n="rid.limits">Known limits: the beacon is linkable (public BLE address; the browser reports an opaque id), Bluetooth 4 legacy advertising only (no Long Range, no Wi-Fi), no Authentication messages, and advertising stops entirely without a GNSS fix.</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="view" id="view-scan">
+  <div class="scanbox">
+    <video id="scan-video" playsinline muted autoplay></video>
+    <div class="scanframe"></div>
+  </div>
+  <div class="row" style="margin:10px 0">
+    <button class="btn primary" id="scan-start" data-i18n="scan.start">Start camera</button>
+    <button class="btn danger" id="scan-stop" disabled data-i18n="scan.stop">Stop</button>
+  </div>
+  <div class="card"><h3 data-i18n="scan.h">Last scan</h3>
+    <p id="scan-result" class="hint" style="margin-top:0" data-i18n="scan.none">Nothing scanned yet.</p>
+    <div class="row">
+      <button class="btn mini" id="scan-copy" data-i18n="scan.copy">Copy</button>
+      <button class="btn mini" id="scan-cmds" data-i18n="scan.asid">Use as UAS ID</button>
+    </div>
+    <p class="hint" data-i18n="scan.note">QR / barcodes via the camera (native BarcodeDetector on Android, JS fallback elsewhere). “Use as UAS ID” fills the commands form.</p>
+  </div>
+</div>
+
+<div class="view" id="view-commands">
+  <div class="banner" data-i18n="cmd.warn">Changing UAS ID, ID type or Operator ID rewrites the aircraft's broadcast identity. The command channel has no authentication beyond whatever the broker enforces.</div>
+  <div class="card">
+    <h3 data-i18n="cmd.h">Device settings</h3>
+    <label class="f"><span data-i18n="cmd.device">Device</span><select id="cmd-dev"></select></label>
+    <div class="grid2">
+      <label class="f"><span data-i18n="f.uas_id">UAS ID</span><input id="f-uas-id" maxlength="20" spellcheck="false" class="ltr"></label>
+      <label class="f"><span data-i18n="f.operator_id">Operator ID</span><input id="f-op-id" maxlength="20" spellcheck="false" class="ltr"></label>
+    </div>
+    <div class="grid2">
+      <label class="f"><span data-i18n="f.id_type">ID type</span><select id="f-id-type"></select></label>
+      <label class="f"><span data-i18n="f.ua_type">UA type</span><select id="f-ua-type"></select></label>
+    </div>
+    <div class="grid2">
+      <label class="f"><span data-i18n="f.status">Status (fixed source)</span><select id="f-status"></select></label>
+      <label class="f"><span data-i18n="f.status_source">Status source</span><select id="f-status-source"><option value="fixed" data-i18n="ssrc.fixed">fixed</option><option value="motion" data-i18n="ssrc.motion">motion</option></select></label>
+    </div>
+    <div class="grid2">
+      <label class="f"><span data-i18n="f.op_loctype">Operator location type</span><select id="f-op-loctype"></select></label>
+      <label class="f"><span data-i18n="f.op_alt">Operator altitude (m)</span><input id="f-op-alt" inputmode="decimal" class="ltr" placeholder="—"></label>
+    </div>
+    <div class="grid2">
+      <label class="f"><span data-i18n="f.op_lat">Operator latitude</span><input id="f-op-lat" inputmode="decimal" class="ltr" placeholder="—"></label>
+      <label class="f"><span data-i18n="f.op_lon">Operator longitude</span><input id="f-op-lon" inputmode="decimal" class="ltr" placeholder="—"></label>
+    </div>
+    <div class="grid2">
+      <label class="f"><span data-i18n="f.rid_interval">RID uplink (s)</span><input id="f-rid-int" type="number" min="1" max="600" step="1" inputmode="numeric" class="ltr"></label>
+      <label class="f"><span data-i18n="f.ble_interval">BLE rotation (ms)</span><input id="f-ble-int" type="number" min="100" max="2000" step="10" inputmode="numeric" class="ltr"></label>
+    </div>
+    <div class="grid2">
+      <label class="f"><span data-i18n="f.ble_adv">BLE advert repeat (ms)</span><input id="f-ble-adv" type="number" min="20" max="1000" step="10" inputmode="numeric" class="ltr"></label>
+    </div>
+    <div class="row">
+      <button class="btn primary" id="cmd-set" data-i18n="cmd.set">Send set</button>
+      <button class="btn" id="cmd-get" data-i18n="cmd.get">Load from device</button>
+      <button class="btn danger" id="cmd-clear" data-i18n="cmd.clear">Reset to defaults</button>
+    </div>
+    <p class="hint" id="cmd-inflight" style="display:none" data-i18n="cmd.inflight">Command in flight…</p>
+    <div id="cmd-reply"></div>
+  </div>
+  <div class="card">
+    <h3 data-i18n="cmd.board">Board variant</h3>
+    <p class="hint" style="margin:0 0 8px" data-i18n="cmd.restart">A switch persists the board and restarts the device after the acknowledgement.</p>
+    <div class="grid2">
+      <label class="f"><span data-i18n="cmd.boardcur">Current</span><input id="cmd-board-cur" class="ltr" readonly placeholder="—"></label>
+      <label class="f"><span data-i18n="cmd.boardph">Board name</span><input id="cmd-board-name" class="ltr" spellcheck="false" placeholder="euab_lc79hal_mag"></label>
+    </div>
+    <p class="hint" id="cmd-board-avail" style="margin:0 0 8px"></p>
+    <div class="row">
+      <button class="btn" id="cmd-board-query" data-i18n="cmd.boardq">Query board</button>
+      <button class="btn primary" id="cmd-board-send" data-i18n="cmd.boardset">Switch board</button>
+    </div>
+  </div>
+</div>
+
+<div class="view" id="view-history">
+  <div class="row tabs" style="margin-bottom:10px" id="hist-tabs">
+    <button class="btn mini on" data-h="msgs" data-i18n="hist.msgs">Raw feed</button>
+    <button class="btn mini" data-h="cmds" data-i18n="hist.cmds">Commands</button>
+  </div>
+  <div id="hist-table"></div>
+  <div class="row" style="margin-top:10px">
+    <button class="btn mini" id="hist-export-json" data-i18n="hist.exjson">Export JSON</button>
+    <button class="btn mini" id="hist-export-csv" data-i18n="hist.excsv">Export CSV</button>
+    <button class="btn mini danger" id="hist-clear" data-i18n="hist.clear">Clear this log</button>
+  </div>
+  <p class="hint" id="hist-info"></p>
+</div>
+
+<div class="view" id="view-detail">
+  <div class="backrow">
+    <button class="btn mini" id="det-back" data-i18n="dev.back">← Devices</button>
+    <h2 id="det-title">—</h2>
+  </div>
+  <div class="card" id="det-map-card">
+    <h3 data-i18n="det.h.track">Route</h3>
+    <div id="det-map"></div>
+    <p class="hint" id="det-map-info" style="margin:6px 0 0"></p>
+  </div>
+  <div id="det-body"></div>
+</div>
+
+<div class="view" id="view-settings">
+  <div class="card"><h3 data-i18n="set.broker.h">MQTT broker</h3>
+    <label class="f"><span data-i18n="set.url">WebSocket URL (ws:// or wss://)</span><input id="set-mqtturl" placeholder="wss://broker.example:8084/mqtt" spellcheck="false" inputmode="url" class="ltr"></label>
+    <div class="grid2">
+      <label class="f"><span data-i18n="set.user">Username (optional)</span><input id="set-mqttuser" autocapitalize="none" autocomplete="off"></label>
+      <label class="f"><span data-i18n="set.pass">Password (optional)</span><input id="set-mqttpass" type="password" autocomplete="off"></label>
+    </div>
+    <label class="f"><input type="checkbox" id="set-tls"> <span data-i18n="set.tls">Use TLS (forces wss://)</span></label>
+    <div class="row"><button class="btn primary" id="set-mqtt-connect" data-i18n="set.connect">Connect</button><button class="btn danger" id="set-mqtt-disconnect" data-i18n="set.disconnect">Disconnect</button></div>
+    <p class="hint" id="mqtt-state" data-i18n="set.state.disconnected">Disconnected.</p>
+    <p class="hint" id="mqtt-err" style="color:var(--bad)"></p>
+    <p class="hint" data-i18n="set.broker.note">Devices publish over plain TCP — the broker must expose a WebSocket listener alongside it (Mosquitto: listener 8084 + protocol websockets). Credentials stay on this device and are never bundled with the app.</p>
+  </div>
+  <div class="card"><h3 data-i18n="set.lang.h">Language / زبان</h3>
+    <label class="f"><select id="set-lang"><option value="en">English</option><option value="fa">فارسی (Persian)</option></select></label>
+    <p class="hint" data-i18n="set.lang.note">Persian switches the whole interface to right-to-left. Technical identifiers, units and raw data stay left-to-right.</p>
+  </div>
+  <div class="card"><h3 data-i18n="set.demo.h">Demo fleet</h3>
+    <label class="f"><input type="checkbox" id="set-demo"> <span data-i18n="set.demo">Run the embedded demo fleet (3 aircraft + 1 no-fix device, no broker needed)</span></label>
+    <p class="hint" data-i18n="set.demo.note">Simulated devices publish the same topics and payload shapes as the firmware — including a low-battery drone with a growing queue, so you can see the alerts. Real data and demo data are merged if both are active.</p>
+  </div>
+  <div class="card"><h3 data-i18n="set.account.h">Website account</h3>
+    <label class="f"><span data-i18n="set.site">Login endpoint (full URL)</span><input id="set-site" placeholder="https://your-site.example/api/login" spellcheck="false" inputmode="url" class="ltr"></label>
+    <div class="grid2">
+      <label class="f"><span data-i18n="set.user2">Username</span><input id="set-user" autocomplete="username" autocapitalize="none"></label>
+      <label class="f"><span data-i18n="set.pass2">Password</span><input id="set-pass" type="password" autocomplete="current-password"></label>
+    </div>
+    <label class="f"><input type="checkbox" id="set-save"> <span data-i18n="set.save">save credentials on this device</span></label>
+    <div class="row"><button class="btn primary" id="set-login" data-i18n="set.login">Sign in</button><button class="btn danger" id="set-logout" data-i18n="set.logout">Sign out</button></div>
+    <p class="hint" id="session-info"></p>
+    <p class="hint" data-i18n="set.account.note">POSTs JSON {"username","password"} to the endpoint (2xx = success). Your site's API must allow CORS if the app is hosted on another domain.</p>
+  </div>
+  <div class="card"><h3 data-i18n="set.data.h">Data &amp; storage</h3>
+    <p class="hint" id="set-est"></p>
+    <div class="row"><button class="btn mini" id="set-persist" data-i18n="set.persist">Request persistent storage</button><button class="btn mini danger" id="set-clearall" data-i18n="set.clearall">Erase all local data</button></div>
+    <p class="hint" data-i18n="set.data.note">Tracks and device records live in memory (bounded); the raw feed log uses IndexedDB. On iOS install to the home screen, else Safari may purge storage after 7 days idle.</p>
+  </div>
+  <div class="card"><h3 data-i18n="set.compat.h">Compatibility &amp; platform limits</h3>
+    <div class="tbl-wrap"><table class="compat">
+      <thead><tr><th data-i18n="c.cap">Capability</th><th>Android</th><th>iOS</th><th data-i18n="c.notes">Notes</th></tr></thead>
+      <tbody>
+        <tr><td data-i18n="c.mqtt">MQTT feeds / commands</td><td>✅</td><td>✅</td><td data-i18n="c.mqttn">WebSocket + TLS only (wss:// on HTTPS pages). Raw TCP 1883/8883 is impossible in a browser.</td></tr>
+        <tr><td data-i18n="c.ble">BLE Remote ID scan</td><td>⚠️ Chrome</td><td>❌</td><td data-i18n="c.blen">Experimental requestLEScan behind chrome://flags. iOS has no Web Bluetooth at all.</td></tr>
+        <tr><td data-i18n="c.map">Live map</td><td>✅</td><td>✅</td><td data-i18n="c.mapn">Markers render even when basemap tiles are unavailable.</td></tr>
+        <tr><td data-i18n="c.cam">QR / barcode camera</td><td>✅</td><td>✅</td><td data-i18n="c.camn">Needs HTTPS.</td></tr>
+        <tr><td data-i18n="c.bg">Background operation</td><td>⚠️</td><td>⚠️</td><td data-i18n="c.bgn">Connection pauses when hidden; Web Push on iOS 16.4+ only, installed app.</td></tr>
+        <tr><td data-i18n="c.inst">Install as app</td><td>✅</td><td>✅</td><td data-i18n="c.instn">iOS: Share → Add to Home Screen.</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+  <div class="card"><h3 data-i18n="set.deploy.h">Deploying</h3>
+    <p class="hint" style="margin-top:0" data-i18n="set.deploy.note">Host this single HTML file on HTTPS (or serve it with harness/broker.js, which also runs the broker and auto-fills ws://host:8084/mqtt). For hardware-free testing run: node harness/broker.js, then python3 harness/mock_rid.py.</p>
+  </div>
+</div>
+
+</main>
+<nav id="tabs">
+  <button data-nav="devices" class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 3.5h7v7h-7zM13.5 3.5h7v7h-7zM3.5 13.5h7v7h-7zM13.5 13.5h7v7h-7z"/></svg><span data-i18n="nav.devices">Devices</span><span class="navbadge" id="nav-alertbadge" style="display:none">0</span></button>
+  <button data-nav="map"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-7-6.1-7-11a7 7 0 0 1 14 0c0 4.9-7 11-7 11z"/><circle cx="12" cy="10" r="2.6"/></svg><span data-i18n="nav.map">Map</span></button>
+  <button data-nav="rid"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2"/><path d="M7.7 16.3a6 6 0 0 1 0-8.6M16.3 7.7a6 6 0 0 1 0 8.6M4.9 19.1a10 10 0 0 1 0-14.2M19.1 4.9a10 10 0 0 1 0 14.2"/></svg><span data-i18n="nav.rid">Remote ID</span></button>
+  <button data-nav="scan"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M4 12h16"/></svg><span data-i18n="nav.scan">Scan</span></button>
+  <button data-nav="commands"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="m7.5 9.5 3 2.5-3 2.5M13.5 14.5h3"/></svg><span data-i18n="nav.commands">Commands</span></button>
+  <button data-nav="history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2.5"/></svg><span data-i18n="nav.history">History</span></button>
+</nav>
+</div>
+<div id="toast" role="status"></div>
+<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<script>
+'use strict';
+/* ---------- helpers ---------- */
+const $ = id => document.getElementById(id);
+const on = (id, ev, fn) => { const el = $(id); if (el) el.addEventListener(ev, fn); };
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const now = () => Date.now();
+const fdt = ts => new Date(ts).toLocaleString(undefined, { hour12: false });
+const num = v => { const n = parseFloat(v); return isFinite(n) ? n : null; };
+const dash = () => '—';
+let toastT = null;
+function toast(msg, ms = 3200) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), ms); }
+function download(name, text, mime) { const b = new Blob([text], { type: mime || 'application/octet-stream' }); const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
+function setStatus(k, v) { const cls = v === 'on' ? 'ok' : v === 'busy' ? 'warn' : v === 'bad' ? 'bad' : 'off'; const d = $('dot-' + k); if (d) d.className = 'dot ' + cls; }
+const hexOf = bytes => [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');
+const ascii = bytes => { let s = ''; for (let i = 0; i < bytes.length; i++) { const c = bytes[i]; if (!c) break; if (c >= 32 && c < 127) s += String.fromCharCode(c); } return s; };
+const i32le = (b, i) => (b[i] | (b[i + 1] << 8) | (b[i + 2] << 16) | (b[i + 3] << 24)) | 0;
+const u16le = (b, i) => b[i] | (b[i + 1] << 8);
+const u32le = (b, i) => (b[i] | (b[i + 1] << 8) | (b[i + 2] << 16) | (b[i + 3] << 24)) >>> 0;
+
+/* ---------- config ---------- */
+const CFG_KEY = 'rid_cfg_v1';
+const DEF_CFG = { lang: 'en', mqttUrl: '', mqttUser: '', mqttPass: '', tls: false, site: '', user: '', pass: '', save: false, demo: false };
+const S = { cfg: { ...DEF_CFG }, session: { user: null, demo: false }, mqtt: 'off', ble: 'off' };
+function loadCfg() { try { S.cfg = { ...DEF_CFG, ...(JSON.parse(localStorage.getItem(CFG_KEY)) || {}) }; } catch (e) { S.cfg = { ...DEF_CFG }; } }
+function saveCfg() { const c = { ...S.cfg }; if (!S.cfg.save) c.pass = ''; try { localStorage.setItem(CFG_KEY, JSON.stringify(c)); } catch (e) {} }
+
+/* ---------- IndexedDB raw logs ---------- */
+const DB = (() => {
+  let db = null;
+  const MEM = { msgs: [], cmds: [] };
+  function open() {
+    return new Promise(res => {
+      if (!('indexedDB' in window)) return res(false);
+      let rq; try { rq = indexedDB.open('rid_observer', 1); } catch (e) { return res(false); }
+      rq.onupgradeneeded = e => { const d = e.target.result; ['msgs', 'cmds'].forEach(n => { if (!d.objectStoreNames.contains(n)) d.createObjectStore(n, { keyPath: 'id', autoIncrement: true }); }); };
+      rq.onsuccess = e => { db = e.target.result; res(true); };
+      rq.onerror = () => res(false);
+    });
+  }
+  function add(store, obj) {
+    if (db) { try { db.transaction(store, 'readwrite').objectStore(store).put(obj); } catch (e) {} }
+    else { const a = MEM[store]; a.push(obj); if (a.length > 2000) a.splice(0, a.length - 2000); }
+  }
+  async function all(store, limit = 400) {
+    if (db) return new Promise(res => {
+      try { const rq = db.transaction(store).objectStore(store).getAll(); rq.onsuccess = () => res((rq.result || []).slice(-limit).reverse()); rq.onerror = () => res([]); }
+      catch (e) { res([]); }
+    });
+    return MEM[store].slice(-limit).reverse();
+  }
+  async function clear(store) { if (db) { try { db.transaction(store, 'readwrite').objectStore(store).clear(); } catch (e) {} } MEM[store] = []; }
+  return { open, add, all, clear, has: () => !!db };
+})();
+
+/* ---------- PWA ---------- */
+(function pwa() {
+  try {
+    const icon = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192"><rect width="192" height="192" rx="42" fill="#0b0f14"/><circle cx="96" cy="96" r="30" fill="none" stroke="#4da3ff" stroke-width="10"/><circle cx="96" cy="96" r="8" fill="#4da3ff"/><path d="M96 96m-46 0a46 46 0 1 1 92 0" fill="none" stroke="#4da3ff" stroke-width="8" stroke-linecap="round"/></svg>');
+    const man = { name: 'RID Observer', short_name: 'RID', start_url: '.', scope: '.', display: 'standalone', background_color: '#0b0f14', theme_color: '#0b0f14', icons: [{ src: icon, sizes: 'any', type: 'image/svg+xml', purpose: 'any' }] };
+    const l = document.createElement('link'); l.rel = 'manifest'; l.href = 'data:application/manifest+json,' + encodeURIComponent(JSON.stringify(man)); document.head.appendChild(l);
+    const c = document.createElement('canvas'); c.width = c.height = 180; const g = c.getContext('2d');
+    g.fillStyle = '#0b0f14'; g.fillRect(0, 0, 180, 180); g.strokeStyle = '#4da3ff'; g.lineWidth = 10;
+    g.beginPath(); g.arc(90, 90, 34, 0, 7); g.stroke(); g.fillStyle = '#4da3ff'; g.beginPath(); g.arc(90, 90, 10, 0, 7); g.fill();
+    const ai = document.createElement('link'); ai.rel = 'apple-touch-icon'; ai.href = c.toDataURL('image/png'); document.head.appendChild(ai);
+  } catch (e) {}
+  if (location.protocol.indexOf('http') === 0 && 'serviceWorker' in navigator) { navigator.serviceWorker.register('./sw.js').catch(function () {}); }
+  let deferred = null; const ib = $('btn-install');
+  window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferred = e; if (ib) ib.style.display = ''; });
+  on('btn-install', 'click', function () { if (!deferred) return; deferred.prompt(); deferred = null; ib.style.display = 'none'; });
+})();
+
+/* ---------- i18n (English + Persian, RTL-aware) ---------- */
+const I18N = {
+  en: {
+    'app.title': 'RID Observer',
+    'nav.devices': 'Devices', 'nav.map': 'Map', 'nav.rid': 'Remote ID', 'nav.scan': 'Scan', 'nav.commands': 'Commands', 'nav.history': 'History',
+    'alerts.h': 'Alerts', 'alert.none': 'No active alerts.',
+    'alert.staleb': 'Remote ID broadcast stale', 'alert.nofix': 'Online but not broadcasting — no GNSS fix', 'alert.batt': 'Battery low (≤20%)', 'alert.queue': 'Position queue growing', 'alert.dropped': 'History records being dropped', 'alert.dup': 'Duplicate UAS ID across devices', 'alert.ident': 'Identity changed since boot', 'alert.stalelink': 'Link feed stale', 'alert.offline': 'Device offline',
+    'dev.h': 'Devices', 'dev.none': 'No devices heard yet — connect to the broker in Settings, or switch on the demo fleet.',
+    'dev.back': '← Devices', 'dev.broadcasting': 'broadcasting', 'dev.nobroadcast': 'no fix — not broadcasting', 'dev.lastseen': 'Last heard',
+    'flt.all': 'All', 'flt.air': 'Airborne', 'flt.ground': 'Ground', 'flt.emerg': 'Emergency', 'flt.live': 'Broadcasting now', 'flt.stale': 'Stale',
+    'srt.fresh': 'Newest first', 'srt.id': 'By ID', 'srt.status': 'By status',
+    'feeds.h': 'Feed freshness', 'feed.broadcast': 'Remote ID broadcast', 'feed.sensors': 'Sensors (5 s)', 'feed.status': 'Status (30 s)', 'feed.position': 'Position events',
+    'feeds.note': 'A device can be online with no GNSS fix — a fresh status feed proves the link, not that Remote ID is on the air.',
+    'fresh.fresh': 'fresh', 'fresh.stale': 'stale', 'fresh.never': 'never',
+    'map.fitall': 'Fit all', 'map.cleart': 'Clear tracks', 'map.notiles': 'Basemap tiles unavailable (offline?) — aircraft markers still render live.', 'map.info': '{n} aircraft on map', 'map.none': 'No positioned aircraft yet.',
+    'rid.h': 'BLE Remote ID scanner', 'rid.noscan': 'This browser cannot scan BLE advertisements. Remote ID over BLE needs Chrome on Android, or desktop Chrome with chrome://flags/#enable-experimental-web-platform-features. Everything else works from MQTT.',
+    'rid.start': 'Start BLE scan', 'rid.stop': 'Stop scan', 'rid.state.scanning': 'Scanning…', 'rid.state.off': 'Scan stopped.', 'rid.note': 'Decodes service data UUID 0xFFFA (app code 0x0D): one 25-byte ASTM F3411-22a message per advertisement, rotating Location → Basic ID → System, plus the vendor sensor frame (company 0xFFFF). Beacons whose UAS ID matches an MQTT device are joined to it automatically.',
+    'rid.limits': 'Known limits: the beacon is linkable (public BLE address; the browser reports an opaque id), Bluetooth 4 legacy advertising only (no Long Range, no Wi-Fi), no Authentication messages, and advertising stops entirely without a GNSS fix.',
+    'rid.none': 'No Remote ID beacons heard yet.', 'rid.rssi': 'RSSI', 'rid.lost': 'lost ads', 'rid.join': 'matched MQTT device', 'rid.nojoin': 'no MQTT match yet', 'rid.vendor': 'vendor sensor frame', 'rid.unknown': 'unknown frame',
+    'scan.start': 'Start camera', 'scan.stop': 'Stop', 'scan.h': 'Last scan', 'scan.none': 'Nothing scanned yet.', 'scan.copy': 'Copy', 'scan.asid': 'Use as UAS ID', 'scan.note': 'QR / barcodes via the camera (native BarcodeDetector on Android, JS fallback elsewhere). “Use as UAS ID” fills the commands form.',
+    'cmd.h': 'Device settings', 'cmd.device': 'Device', 'cmd.warn': 'Changing UAS ID, ID type or Operator ID rewrites the aircraft\u2019s broadcast identity. The command channel has no authentication beyond whatever the broker enforces.',
+    'cmd.set': 'Send set', 'cmd.get': 'Load from device', 'cmd.clear': 'Reset to defaults', 'cmd.confirmclear': 'Reset every field to the compiled-in defaults?', 'cmd.inflight': 'Command in flight…', 'cmd.timeout': 'Command timed out — no ack received.', 'cmd.noreply': 'No reply yet.',
+    'cmd.applied': 'Applied', 'cmd.errors': 'Errors', 'cmd.warnsend': 'This changes the broadcast identity — send anyway?',
+    'f.uas_id': 'UAS ID', 'f.operator_id': 'Operator ID', 'f.id_type': 'ID type', 'f.ua_type': 'UA type', 'f.status': 'Status (fixed source)', 'f.status_source': 'Status source', 'f.op_loctype': 'Operator location type', 'f.op_alt': 'Operator altitude (m)', 'f.op_lat': 'Operator latitude', 'f.op_lon': 'Operator longitude',
+    'f.lat': 'Latitude', 'f.lon': 'Longitude', 'f.alt_geo': 'Altitude (HAE)', 'f.alt_msl': 'Altitude (MSL)', 'f.speed': 'Speed', 'f.course': 'Course', 'f.heading': 'Heading', 'f.sats': 'Satellites', 'f.hdop': 'HDOP', 'f.vbat': 'Battery', 'f.csq': 'Cell signal (CSQ)', 'f.uptime': 'Uptime', 'f.queue': 'Queue', 'f.dropped': 'Dropped', 'f.gnss_rx': 'GNSS RX bytes', 'f.online': 'Online', 'f.fix': 'GNSS fix', 'f.accel': 'Accel (g)', 'f.magnitude': '|accel| (g)', 'f.mag': 'Field (µT)', 'f.field': '|field| (µT)', 'f.pitch': 'Pitch', 'f.roll': 'Roll', 'f.activity': 'Vibration', 'f.disturbed': 'Disturbed', 'f.board': 'Board', 'f.fw': 'Firmware', 'f.power_save': 'Power save', 'f.radio': 'Radio', 'f.ua': 'UA type', 'f.utc': 'GNSS time',
+    'ssrc.fixed': 'fixed', 'ssrc.motion': 'motion',
+    'det.h.track': 'Route', 'det.map.none': 'No fixes recorded yet for this device.', 'det.map.fixes': '{n} fixes', 'det.h.identity': 'Identity', 'det.h.rid': 'Remote ID (ASTM F3411-22a)', 'det.h.sensors': 'Sensors', 'det.h.link': 'Link health', 'det.h.raw': 'Raw last message per topic', 'det.norid': 'No Remote ID heard yet.', 'det.nofix': 'No fix — not broadcasting.', 'det.prov': 'Provenance', 'det.tracksrc.hae': 'track source: broadcast, height above ellipsoid (HAE)', 'det.tracksrc.msl': 'track source: position events, mean sea level (GGA)',
+    'st.0': 'Undeclared', 'st.1': 'Ground', 'st.2': 'Airborne', 'st.3': 'Emergency', 'st.4': 'RID failure',
+    'ua.0': 'None', 'ua.1': 'Aeroplane', 'ua.2': 'Helicopter / multirotor', 'ua.3': 'Gyroplane', 'ua.4': 'Hybrid lift', 'ua.r': 'Reserved',
+    'idt.0': 'None', 'idt.1': 'Serial number', 'idt.2': 'CAA registration', 'idt.3': 'UTM UUID', 'idt.4': 'Specific session', 'idt.r': 'Reserved',
+    'oploc.0': 'Take-off point', 'oploc.1': 'Live GNSS', 'oploc.2': 'Fixed',
+    'hist.msgs': 'Raw feed', 'hist.cmds': 'Commands', 'hist.exjson': 'Export JSON', 'hist.excsv': 'Export CSV', 'hist.clear': 'Clear this log',
+    'set.broker.h': 'MQTT broker', 'set.url': 'WebSocket URL (ws:// or wss://)', 'set.user': 'Username (optional)', 'set.pass': 'Password (optional)',
+    'set.tls': 'Use TLS (forces wss://)', 'set.connect': 'Connect', 'set.disconnect': 'Disconnect',
+    'set.state.disconnected': 'Disconnected.', 'set.state.connecting': 'Connecting…', 'set.state.connected': 'Connected and subscribed.',
+    'set.broker.note': 'Devices publish over plain TCP — the broker must expose a WebSocket listener alongside it (Mosquitto: listener 8084 + protocol websockets). Credentials stay on this device and are never bundled with the app.',
+    'set.lang.h': 'Language / زبان', 'set.lang.note': 'Persian switches the whole interface to right-to-left. Technical identifiers, units and raw data stay left-to-right.',
+    'set.demo.h': 'Demo fleet', 'set.demo': 'Run the embedded demo fleet (3 aircraft + 1 no-fix device, no broker needed)',
+    'set.demo.note': 'Simulated devices publish the same topics and payload shapes as the firmware — including a low-battery drone with a growing queue, so you can see the alerts. Real and demo data merge if both are active.',
+    'set.account.h': 'Website account', 'set.site': 'Login endpoint (full URL)', 'set.user2': 'Username', 'set.pass2': 'Password', 'set.save': 'save credentials on this device', 'set.login': 'Sign in', 'set.logout': 'Sign out',
+    'set.account.note': 'POSTs JSON {"username","password"} to the endpoint (2xx = success). Your site\u2019s API must allow CORS if the app is hosted on another domain.',
+    'set.data.h': 'Data & storage', 'set.persist': 'Request persistent storage', 'set.clearall': 'Erase all local data',
+    'set.data.note': 'Tracks and device records live in memory (bounded); the raw feed log uses IndexedDB. On iOS install to the home screen, else Safari may purge storage after 7 days idle.',
+    'set.compat.h': 'Compatibility & platform limits', 'c.cap': 'Capability', 'c.notes': 'Notes',
+    'c.mqtt': 'MQTT feeds / commands', 'c.mqttn': 'WebSocket + TLS only (wss:// on HTTPS pages). Raw TCP 1883/8883 is impossible in a browser.',
+    'c.ble': 'BLE Remote ID scan', 'c.blen': 'Experimental requestLEScan behind chrome://flags. iOS has no Web Bluetooth at all.',
+    'c.map': 'Live map', 'c.mapn': 'Markers render even when basemap tiles are unavailable.',
+    'c.cam': 'QR / barcode camera', 'c.camn': 'Needs HTTPS.',
+    'c.bg': 'Background operation', 'c.bgn': 'Connection pauses when hidden; Web Push on iOS 16.4+ only, installed app.',
+    'c.inst': 'Install as app', 'c.instn': 'iOS: Share → Add to Home Screen.',
+    'set.deploy.h': 'Deploying', 'set.deploy.note': 'Host this single HTML file on HTTPS (or serve it with harness/broker.js, which also runs the broker and auto-fills ws://host:8084/mqtt). For hardware-free testing run: node harness/broker.js, then python3 harness/mock_rid.py.',
+    'toast.connected': 'MQTT connected and subscribed.', 'toast.disconnected': 'Disconnected.', 'toast.published': 'Published.', 'toast.copied': 'Copied.', 'toast.denied': 'Persistent storage declined by the browser.', 'toast.persisted': 'Storage marked persistent.',
+    'toast.demo.on': 'Demo fleet started.', 'toast.demo.off': 'Demo fleet stopped.', 'toast.cmdsent': 'Command sent to', 'toast.scan.on': 'BLE scan started.', 'toast.scan.off': 'BLE scan stopped.',
+    'misc.yes': 'yes', 'misc.no': 'no', 'misc.on': 'on', 'misc.off': 'off', 'misc.true': 'yes', 'misc.false': 'no', 'misc.s': 's', 'misc.m': 'm', 'misc.kmh': 'km/h', 'misc.mps': 'm/s',
+    'f.ble_interval': 'BLE rotation (ms)', 'f.ble_adv': 'BLE advert repeat (ms)', 'f.rid_interval': 'RID uplink (s)',
+    'cmd.board': 'Board variant', 'cmd.boardcur': 'Current', 'cmd.boardq': 'Query board', 'cmd.boardset': 'Switch board',
+    'cmd.boardph': 'Board name', 'cmd.restart': 'A switch persists the board and restarts the device after the acknowledgement.', 'cmd.avail': 'Available'
+  },
+  fa: {
+    'app.title': 'ناظر ریموت آیدی',
+    'nav.devices': 'دستگاه‌ها', 'nav.map': 'نقشه', 'nav.rid': 'ریموت آیدی', 'nav.scan': 'اسکن', 'nav.commands': 'فرمان‌ها', 'nav.history': 'تاریخچه',
+    'alerts.h': 'هشدارها', 'alert.none': 'هشدار فعالی وجود ندارد.',
+    'alert.staleb': 'پخش ریموت آیدی کهنه شده', 'alert.nofix': 'آنلاین ولی پخش نمی‌کند — بدون فیکس GNSS', 'alert.batt': 'باتری کم (≤۲۰٪)', 'alert.queue': 'صف موقعیت در حال رشد', 'alert.dropped': 'رکوردهای تاریخچه در حال افتادن', 'alert.dup': 'شناسهٔ UAS تکراری بین دستگاه‌ها', 'alert.ident': 'هویت از زمان بوت تغییر کرده', 'alert.stalelink': 'فید وضعیت کهنه است', 'alert.offline': 'دستگاه آفلاین است',
+    'dev.h': 'دستگاه‌ها', 'dev.none': 'هنوز دستگاهی شنیده نشده — در تنظیمات به بروکر وصل شوید یا ناوگان نمایشی را روشن کنید.',
+    'dev.back': '← دستگاه‌ها', 'dev.broadcasting': 'در حال پخش', 'dev.nobroadcast': 'بدون فیکس — پخش نمی‌شود', 'dev.lastseen': 'آخرین شنیده‌شدن',
+    'flt.all': 'همه', 'flt.air': 'در پرواز', 'flt.ground': 'روی زمین', 'flt.emerg': 'اضطراری', 'flt.live': 'در حال پخش', 'flt.stale': 'کهنه',
+    'srt.fresh': 'جدیدترین اول', 'srt.id': 'بر اساس شناسه', 'srt.status': 'بر اساس وضعیت',
+    'feeds.h': 'تازگی فیدها', 'feed.broadcast': 'پخش ریموت آیدی', 'feed.sensors': 'سنسورها (5s)', 'feed.status': 'وضعیت (30s)', 'feed.position': 'رخدادهای موقعیت',
+    'feeds.note': 'دستگاه می‌تواند آنلاین باشد ولی فیکس GNSS نداشته باشد — وضعیت تازه فقط برقراری لینک را نشان می‌دهد، نه پخش‌بودن ریموت آیدی را.',
+    'fresh.fresh': 'تازه', 'fresh.stale': 'کهنه', 'fresh.never': 'هرگز',
+    'map.fitall': 'نمایش همه', 'map.cleart': 'پاک کردن مسیرها', 'map.notiles': 'کاشی‌های نقشه در دسترس نیست (آفلاین؟) — نشانگر هواپیماها همچنان زنده به‌روز می‌شود.', 'map.info': '{n} فروند روی نقشه', 'map.none': 'هنوز هواپیمای موقعیت‌داری نیست.',
+    'rid.h': 'اسکنر ریموت آیدی BLE', 'rid.noscan': 'این مرورگر نمی‌تواند تبلیغات BLE را اسکن کند. ریموت آیدی از BLE به کروم اندروید یا کروم دسکتاپ با پرچم chrome://flags/#enable-experimental-web-platform-features نیاز دارد. بقیهٔ امکانات از MQTT کار می‌کند.',
+    'rid.start': 'شروع اسکن BLE', 'rid.stop': 'توقف اسکن', 'rid.state.scanning': 'در حال اسکن…', 'rid.state.off': 'اسکن متوقف است.', 'rid.note': 'دادهٔ سرویس UUID 0xFFFA (کد 0x0D) رمزگشایی می‌شود: در هر تبلیغ یک پیام ۲۵ بایتی ASTM F3411-22a، چرخشی بین Location → Basic ID → System، به‌همراه قاب سنسور اختصاصی (company 0xFFFF). اژدهایی که UAS ID آن با یک دستگاه MQTT برابر باشد خودکار به همان دستگاه متصل می‌شود.',
+    'rid.limits': 'محدودیت‌ها: آدرس BLE عمومی و قابل پیوند است (مرورگر یک شناسهٔ غیرشفاف می‌دهد)؛ فقط تبلیغات Legacy بلوتوث ۴ (بدون Long Range و Wi-Fi)؛ پیام Authentication منتقل نمی‌شود؛ بدون فیکس GNSS پخش به‌کلی متوقف می‌شود.',
+    'rid.none': 'هنوز بیکن ریموت آیدی شنیده نشده.', 'rid.rssi': 'RSSI', 'rid.lost': 'تبلیغ گم‌شده', 'rid.join': 'متصل به دستگاه MQTT', 'rid.nojoin': 'هنوز بدون تطابق MQTT', 'rid.vendor': 'قاب سنسور اختصاصی', 'rid.unknown': 'قاب ناشناخته',
+    'scan.start': 'شروع دوربین', 'scan.stop': 'توقف', 'scan.h': 'آخرین اسکن', 'scan.none': 'هنوز چیزی اسکن نشده.', 'scan.copy': 'کپی', 'scan.asid': 'استفاده به‌عنوان UAS ID', 'scan.note': 'QR و بارکد با دوربین (BarcodeDetector بومی در اندروید، جایگزین JS در بقیه). «استفاده به‌عنوان UAS ID» فرم فرمان‌ها را پر می‌کند.',
+    'cmd.h': 'تنظیمات دستگاه', 'cmd.device': 'دستگاه', 'cmd.warn': 'تغییر UAS ID، نوع شناسه یا شناسهٔ اپراتور، هویت پخش هواپیما را بازنویسی می‌کند. کانال فرمان احراز هویتی جز مجوزهای بروکر ندارد.',
+    'cmd.set': 'ارسال set', 'cmd.get': 'دریافت از دستگاه', 'cmd.clear': 'بازنشانی به پیش‌فرض', 'cmd.confirmclear': 'همهٔ فیلدها به پیش‌فرض کارخانه بازگردد؟', 'cmd.inflight': 'فرمان در انتظار پاسخ…', 'cmd.timeout': 'فرمان بی‌پاسخ ماند — هیچ ack دریافت نشد.', 'cmd.noreply': 'هنوز پاسخی نیست.',
+    'cmd.applied': 'اعمال‌شده', 'cmd.errors': 'خطاها', 'cmd.warnsend': 'این کار هویت پخش را تغییر می‌دهد — ارسال شود؟',
+    'f.uas_id': 'شناسهٔ UAS', 'f.operator_id': 'شناسهٔ اپراتور', 'f.id_type': 'نوع شناسه', 'f.ua_type': 'نوع هواپیما', 'f.status': 'وضعیت (منبع ثابت)', 'f.status_source': 'منبع وضعیت', 'f.op_loctype': 'نوع موقعیت اپراتور', 'f.op_alt': 'ارتفاع اپراتور (متر)', 'f.op_lat': 'عرض اپراتور', 'f.op_lon': 'طول اپراتور',
+    'f.lat': 'عرض جغرافیایی', 'f.lon': 'طول جغرافیایی', 'f.alt_geo': 'ارتفاع (HAE)', 'f.alt_msl': 'ارتفاع (MSL)', 'f.speed': 'سرعت', 'f.course': 'کورس', 'f.heading': 'هدینگ', 'f.sats': 'ماهواره‌ها', 'f.hdop': 'HDOP', 'f.vbat': 'باتری', 'f.csq': 'سیگنال سلولی (CSQ)', 'f.uptime': 'مدت کار', 'f.queue': 'صف', 'f.dropped': 'افتاده', 'f.gnss_rx': 'بایت‌های GNSS', 'f.online': 'آنلاین', 'f.fix': 'فیکس GNSS', 'f.accel': 'شتاب (g)', 'f.magnitude': '|شتاب| (g)', 'f.mag': 'میدان (µT)', 'f.field': '|میدان| (µT)', 'f.pitch': 'پیچ', 'f.roll': 'رول', 'f.activity': 'لرزش', 'f.disturbed': 'آشفته', 'f.board': 'برد', 'f.fw': 'فرم‌ور', 'f.power_save': 'ذخیرهٔ توان', 'f.radio': 'رادیو', 'f.ua': 'نوع هواپیما', 'f.utc': 'زمان GNSS',
+    'ssrc.fixed': 'ثابت', 'ssrc.motion': 'حرکت',
+    'det.h.track': 'مسیر', 'det.map.none': 'هنوز نقطه‌ای برای این دستگاه ثبت نشده.', 'det.map.fixes': '{n} نقطه', 'det.h.identity': 'هویت', 'det.h.rid': 'ریموت آیدی (ASTM F3411-22a)', 'det.h.sensors': 'سنسورها', 'det.h.link': 'سلامت لینک', 'det.h.raw': 'آخرین پیام خام هر موضوع', 'det.norid': 'هنوز ریموت آیدی شنیده نشده.', 'det.nofix': 'بدون فیکس — پخش نمی‌شود.', 'det.prov': 'منبع داده', 'det.tracksrc.hae': 'منبع مسیر: پخش، ارتفاع نسبت به بیضوی (HAE)', 'det.tracksrc.msl': 'منبع مسیر: رخداد موقعیت، تراز دریا (GGA)',
+    'st.0': 'اعلان‌نشده', 'st.1': 'روی زمین', 'st.2': 'در پرواز', 'st.3': 'اضطراری', 'st.4': 'خطای RID',
+    'ua.0': 'ندارد', 'ua.1': 'هواپیما', 'ua.2': 'هلی‌کوپتر / چندروتور', 'ua.3': 'ژیروپلن', 'ua.4': 'برخاست ترکیبی', 'ua.r': 'رزرو',
+    'idt.0': 'ندارد', 'idt.1': 'شمارهٔ سریال', 'idt.2': 'ثبت CAA', 'idt.3': 'UTM UUID', 'idt.4': 'نشست مشخص', 'idt.r': 'رزرو',
+    'oploc.0': 'نقطهٔ برخاست', 'oploc.1': 'GNSS زنده', 'oploc.2': 'ثابت',
+    'hist.msgs': 'فید خام', 'hist.cmds': 'فرمان‌ها', 'hist.exjson': 'خروجی JSON', 'hist.excsv': 'خروجی CSV', 'hist.clear': 'پاک کردن این گزارش',
+    'set.broker.h': 'بروکر MQTT', 'set.url': 'آدرس WebSocket (ws:// یا wss://)', 'set.user': 'نام کاربری (اختیاری)', 'set.pass': 'گذرواژه (اختیاری)',
+    'set.tls': 'استفاده از TLS (wss:// اجباری)', 'set.connect': 'اتصال', 'set.disconnect': 'قطع اتصال',
+    'set.state.disconnected': 'قطع شده.', 'set.state.connecting': 'در حال اتصال…', 'set.state.connected': 'متصل و مشترک شده.',
+    'set.broker.note': 'دستگاه‌ها از TCP ساده منتشر می‌کنند — بروکر باید شنوندهٔ WebSocket هم داشته باشد (موسکیتو: listener 8084 + protocol websockets). اطلاعات ورود فقط روی همین دستگاه می‌ماند و در برنامه جاسازی نمی‌شود.',
+    'set.lang.h': 'زبان / Language', 'set.lang.note': 'فارسی کل رابط را راست‌به‌چپ می‌کند. شناسه‌های فنی، یکاها و دادهٔ خام چپ‌به‌راست می‌مانند.',
+    'set.demo.h': 'ناوگان نمایشی', 'set.demo': 'اجرای ناوگان نمایشی داخلی (۳ فروند + ۱ بدون فیکس، بدون بروکر)',
+    'set.demo.note': 'دستگاه‌های شبیه‌سازی‌شده همان موضوع‌ها و قالب دیتای فرم‌ور را منتشر می‌کنند — از جمله پهپادی با باتری کم و صف در حال رشد تا هشدارها را ببینید. اگر هر دو فعال باشند دیتای واقعی و نمایشی ادغام می‌شوند.',
+    'set.account.h': 'حساب وب‌سایت', 'set.site': 'نشانی ورود (URL کامل)', 'set.user2': 'نام کاربری', 'set.pass2': 'گذرواژه', 'set.save': 'ذخیرهٔ اطلاعات روی همین دستگاه', 'set.login': 'ورود', 'set.logout': 'خروج',
+    'set.account.note': 'JSON {"username","password"} به نشانی ارسال می‌شود (پاسخ 2xx یعنی موفق). اگر برنامه روی دامنهٔ دیگری میزبانی شود، API سایت باید CORS را اجازه دهد.',
+    'set.data.h': 'داده و حافظه', 'set.persist': 'درخواست حافظهٔ دائمی', 'set.clearall': 'پاک کردن همهٔ دادهٔ محلی',
+    'set.data.note': 'مسیرها و رکوردهای دستگاه در حافظهٔ برنامه (محدود) است؛ گزارش خام در IndexedDB. در iOS برنامه را به صفحهٔ اصلی اضافه کنید، وگرنه سافاری ممکن است پس از ۷ روز بی‌استفاده حافظه را پاک کند.',
+    'set.compat.h': 'سازگاری و محدودیت‌ها', 'c.cap': 'قابلیت', 'c.notes': 'یادداشت',
+    'c.mqtt': 'فیدها و فرمان‌های MQTT', 'c.mqttn': 'فقط WebSocket + TLS (wss:// در صفحات HTTPS). TCP سادهٔ 1883/8883 در مرورگر ممکن نیست.',
+    'c.ble': 'اسکن ریموت آیدی BLE', 'c.blen': 'requestLEScan آزمایشی با پرچم chrome://flags. iOS اصلاً Web Bluetooth ندارد.',
+    'c.map': 'نقشهٔ زنده', 'c.mapn': 'نشانگرها حتی بدون کاشی نقشه رندر می‌شوند.',
+    'c.cam': 'دوربین QR / بارکد', 'c.camn': 'نیاز به HTTPS دارد.',
+    'c.bg': 'کار در پس‌زمینه', 'c.bgn': 'اتصال هنگام مخفی‌شدن متوقف می‌شود؛ Web Push فقط iOS 16.4+ و برنامهٔ نصب‌شده.',
+    'c.inst': 'نصب به‌عنوان برنامه', 'c.instn': 'iOS: Share → Add to Home Screen.',
+    'set.deploy.h': 'استقرار', 'set.deploy.note': 'این فایل HTML را روی HTTPS میزبانی کنید (یا با harness/broker.js سرو کنید که بروکر هم اجرا می‌کند و ws://host:8084/mqtt را خودکار پر می‌کند). برای تست بدون سخت‌افزار: node harness/broker.js سپس python3 harness/mock_rid.py',
+    'toast.connected': 'MQTT متصل و مشترک شد.', 'toast.disconnected': 'قطع شد.', 'toast.published': 'منتشر شد.', 'toast.copied': 'کپی شد.', 'toast.denied': 'مرورگر حافظهٔ دائمی را نپذیرفت.', 'toast.persisted': 'حافظهٔ دائمی فعال شد.',
+    'toast.demo.on': 'ناوگان نمایشی شروع شد.', 'toast.demo.off': 'ناوگان نمایشی متوقف شد.', 'toast.cmdsent': 'فرمان ارسال شد به', 'toast.scan.on': 'اسکن BLE شروع شد.', 'toast.scan.off': 'اسکن BLE متوقف شد.',
+    'misc.yes': 'بله', 'misc.no': 'خیر', 'misc.on': 'روشن', 'misc.off': 'خاموش', 'misc.true': 'بله', 'misc.false': 'خیر', 'misc.s': 'ثانیه', 'misc.m': 'متر', 'misc.kmh': 'km/h', 'misc.mps': 'm/s',
+    'f.ble_interval': 'تناوب چرخش BLE (ms)', 'f.ble_adv': 'تکرار آگهی BLE (ms)', 'f.rid_interval': 'بازهٔ ارسال RID (s)',
+    'cmd.board': 'واریانت برد', 'cmd.boardcur': 'فعلی', 'cmd.boardq': 'پرس‌وجوی برد', 'cmd.boardset': 'تغییر برد',
+    'cmd.boardph': 'نام برد', 'cmd.restart': 'تغییر برد ذخیره می‌شود و دستگاه پس از ack راه‌اندازی مجدد می‌شود.', 'cmd.avail': 'موجود'
+  }
+};
+function t(k) { const d = I18N[S.cfg.lang] || I18N.en; return d[k] != null ? d[k] : (I18N.en[k] != null ? I18N.en[k] : k); }
+function applyI18n() {
+  const fa = S.cfg.lang === 'fa';
+  document.documentElement.lang = fa ? 'fa' : 'en';
+  document.documentElement.dir = fa ? 'rtl' : 'ltr';
+  document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t(el.dataset.i18n); });
+  document.querySelectorAll('[data-i18n-ph]').forEach(el => { el.placeholder = t(el.dataset.i18nPh); });
+  document.title = t('app.title');
+  Views.renderAll();
+}
+/*==I18N==*/
+/* ---------- device records ---------- */
+const STALE = { broadcast: 3000, sensors: 15000, status: 75000, position: 1200000 };
+const DEVICES = new Map();
+let DEDUPE = new Map();
+
+function rec(id) {
+  if (!DEVICES.has(id)) {
+    DEVICES.set(id, {
+      id: String(id), uas_id: null, feeds: {}, track: [], trackSrc: null, firstSeen: now(),
+      ble: null, settings: null, settingsUasSeen: null, identityChanged: false, pendingCmd: null,
+      alertMemo: { queue: null, dropped: null, queueGrow: false, droppedGrow: false }
+    });
+  }
+  return DEVICES.get(id);
+}
+function label(r) { return r.uas_id || r.id; }
+function feedState(r, f) {
+  const e = r.feeds[f];
+  if (!e) return 'never';
+  let th = STALE[f] || 60000;
+  const ri = r.settings ? num(r.settings.rid_mqtt_interval_s) : null;
+  if (f === 'broadcast' && ri != null && ri > 1) th = Math.max(th, ri * 3000);
+  const st = r.feeds.status && r.feeds.status.data;
+  if (st && st.power_save === true) th *= 3;
+  return (now() - e.ts) <= th ? 'fresh' : 'stale';
+}
+function pushTrack(r, lat, lon, srcType, heading, src) {
+  if (srcType === 'hae' && r.trackSrc !== 'hae') { r.track = []; r.trackSrc = 'hae'; }
+  else if (r.trackSrc == null) r.trackSrc = srcType;
+  else if (r.trackSrc !== srcType) return;
+  r.track.push({ lat: lat, lon: lon, ts: now(), heading: heading == null ? null : heading, src: src });
+  if (r.track.length > 500) r.track.splice(0, r.track.length - 500);
+  if (MapMod.ready()) MapMod.touch(r);
+}
+function trackHeadingOf(data) { const c = num(data.course_deg); return c != null ? c : num(data.heading_deg); }
+
+/* ---------- alerts (brief §8) ---------- */
+function computeAlerts() {
+  const out = [];
+  const byUas = {};
+  DEVICES.forEach(r => {
+    const st = r.feeds.status && r.feeds.status.data;
+    if (st && st.online === false) out.push({ sev: 'bad', id: r.id, key: 'alert.offline' });
+    const bs = feedState(r, 'broadcast');
+    if (st && st.fix === false && bs === 'never') out.push({ sev: 'warn', id: r.id, key: 'alert.nofix' });
+    else if (bs === 'stale') out.push({ sev: 'warn', id: r.id, key: 'alert.staleb' });
+    const pct = st ? num(st.vbat_pct) : null;
+    if (pct != null && pct <= 20) out.push({ sev: 'bad', id: r.id, key: 'alert.batt' });
+    if (r.alertMemo.queueGrow) out.push({ sev: 'warn', id: r.id, key: 'alert.queue' });
+    if (r.alertMemo.droppedGrow) out.push({ sev: 'warn', id: r.id, key: 'alert.dropped' });
+    if (r.identityChanged) out.push({ sev: 'warn', id: r.id, key: 'alert.ident' });
+    if (r.feeds.sensors && feedState(r, 'sensors') === 'stale' && r.feeds.status && feedState(r, 'status') === 'stale') out.push({ sev: 'warn', id: r.id, key: 'alert.stalelink' });
+    if (r.uas_id) (byUas[r.uas_id] = byUas[r.uas_id] || []).push(r.id);
+  });
+  Object.keys(byUas).forEach(u => { if (byUas[u].length > 1) byUas[u].forEach(id => out.push({ sev: 'bad', id: id, key: 'alert.dup', extra: u })); });
+  return out;
+}
+
+/* ---------- commands (one in flight per device, brief §6) ---------- */
+function sendCommand(id, obj) {
+  const r = rec(id);
+  if (r.pendingCmd) { toast(t('cmd.inflight')); return false; }
+  const topic = 'rid/' + id + '/cmd';
+  const sent = Mqtt.publish(topic, obj);
+  if (!sent && !(S.cfg.demo === true && Sim.ready())) return false;
+  DB.add('cmds', { ts: now(), src: 'app', topic: topic, id: id, text: JSON.stringify(obj) });
+  r.pendingCmd = { ts: now(), payload: obj, timer: setTimeout(() => { r.pendingCmd = null; Views.cmdReply(null, t('cmd.timeout')); }, 6000) };
+  if (sent) toast(t('toast.cmdsent') + ' ' + id);
+  else Sim.ackCommand(id, obj);
+  Views.renderDevices();
+  return true;
+}
+function applyAck(r, data) {
+  if (r.pendingCmd) { clearTimeout(r.pendingCmd.timer); r.pendingCmd = null; }
+  Views.cmdReply(data, null);
+}
+
+/* ---------- MQTT over WebSocket, exponential backoff (brief §2, §9) ---------- */
+const Mqtt = (() => {
+  let client = null, wanted = false, backoff = 1000, timer = null;
+  const SUBS = ['rid/+/broadcast', 'telemetry/+/sensors', 'telemetry/+/status', 'rid/+/ack', 'tracker/+/position'];
+  function url() {
+    let u = (S.cfg.mqttUrl || '').trim();
+    if (S.cfg.tls) u = u.replace(/^ws:\/\//i, 'wss://').replace(/^http:\/\//i, 'https://');
+    return u;
+  }
+  function setState(v, err) {
+    S.mqtt = v; setStatus('mqtt', v);
+    const se = $('mqtt-state');
+    if (se) se.textContent = t(v === 'on' ? 'set.state.connected' : v === 'busy' ? 'set.state.connecting' : 'set.state.disconnected');
+    const ee = $('mqtt-err'); if (ee) ee.textContent = err || '';
+  }
+  function connect() {
+    if (typeof mqtt === 'undefined') { setState('off', 'MQTT library failed to load (offline?).'); return; }
+    const u = url();
+    if (!/^wss?:\/\//i.test(u)) { setState('off', 'Broker URL must start with ws:// or wss://'); return; }
+    disconnect(true);
+    wanted = true; setState('busy');
+    const o = { clientId: 'rid-' + Math.random().toString(16).slice(2, 10), keepalive: 30, clean: true, reconnectPeriod: 0, connectTimeout: 8000 };
+    if (S.cfg.mqttUser) { o.username = S.cfg.mqttUser; o.password = S.cfg.mqttPass; }
+    try { client = mqtt.connect(u, o); } catch (e) { setState('off', e.message); return; }
+    client.on('connect', () => {
+      backoff = 1000;
+      SUBS.forEach(tp => client.subscribe(tp, { qos: 1 }));
+      setState('on'); toast(t('toast.connected'));
+    });
+    client.on('message', (tp, pl) => Route.onMessage(tp, pl.toString(), 'mqtt'));
+    client.on('error', e => { setState('off', e && e.message ? e.message : String(e)); try { client.end(true); } catch (x) {} });
+    client.on('close', () => {
+      client = null;
+      setState(wanted ? 'busy' : 'off');
+      if (wanted) { clearTimeout(timer); timer = setTimeout(connect, backoff); backoff = Math.min(backoff * 2, 30000); }
+    });
+  }
+  function disconnect(silent) {
+    wanted = false; clearTimeout(timer);
+    if (client) { try { client.end(true); } catch (e) {} client = null; }
+    setState('off');
+    if (!silent) toast(t('toast.disconnected'));
+  }
+  function publish(topic, obj) {
+    if (client && client.connected) { client.publish(topic, JSON.stringify(obj), { qos: 1 }); return true; }
+    setState(S.mqtt === 'on' ? 'on' : S.mqtt, 'Publish failed — not connected.');
+    return false;
+  }
+  return { connect: connect, disconnect: disconnect, publish: publish, connected: () => !!(client && client.connected) };
+})();
+
+/* ---------- topic routing (brief §3, §9) ---------- */
+const Route = (() => {
+  let raf = 0;
+  function schedule() { if (!raf) raf = requestAnimationFrame(() => { raf = 0; Views.renderAll(); }); }
+  function onMessage(topic, text, src) {
+    let data = null; try { data = JSON.parse(text); } catch (e) { return; }
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return;
+    const p = String(topic).split('/');
+    if (!p[0] || p[0].charAt(0) === '/' || p[0] === 'RID') return; // QC/manufacturing topics are out of scope (brief §5)
+    const dk = (data.utc !== undefined && data.utc !== null) ? 'z' + data.utc : (data.uptime_s !== undefined ? 'u' + data.uptime_s : null);
+    if (dk != null) { if (DEDUPE.get(topic) === dk) return; DEDUPE.set(topic, dk); if (DEDUPE.size > 500) DEDUPE.clear(); }
+    DB.add('msgs', { ts: now(), src: src, topic: topic, id: p[1] || '', text: String(text).slice(0, 1200) });
+    const kind = p[0], id = p[1], tail = p[2];
+    if (!id || typeof id !== 'string') return;
+    if (kind === 'rid' && tail === 'broadcast') onBroadcast(id, data, src);
+    else if (kind === 'telemetry' && tail === 'sensors') { rec(id).feeds.sensors = { data: data, ts: now(), src: src }; }
+    else if (kind === 'telemetry' && tail === 'status') onStatus(id, data, src);
+    else if (kind === 'tracker' && tail === 'position') onPosition(id, data, src);
+    else if (kind === 'rid' && tail === 'ack') onAck(id, data, src);
+    else return;
+    schedule();
+  }
+  function onBroadcast(id, data, src) {
+    const r = rec(id);
+    r.feeds.broadcast = { data: data, ts: now(), src: src };
+    if (typeof data.uas_id === 'string' && data.uas_id) { r.uas_id = data.uas_id; if (BLE.joinByUas) BLE.joinByUas(r); }
+    const lat = num(data.lat), lon = num(data.lon);
+    if (lat != null && Math.abs(lat) <= 90 && lon != null && Math.abs(lon) <= 180) pushTrack(r, lat, lon, 'hae', trackHeadingOf(data), 'broadcast');
+  }
+  function onStatus(id, data, src) {
+    const r = rec(id);
+    r.feeds.status = { data: data, ts: now(), src: src };
+    const q = num(data.queue), h = data.history && typeof data.history === 'object' ? num(data.history.dropped) : null;
+    if (q != null && r.alertMemo.queue != null && q > r.alertMemo.queue) r.alertMemo.queueGrow = true;
+    if (q != null) r.alertMemo.queue = q;
+    if (h != null && r.alertMemo.dropped != null && h > r.alertMemo.dropped) r.alertMemo.droppedGrow = true;
+    if (h != null) r.alertMemo.dropped = h;
+  }
+  function onPosition(id, data, src) {
+    const r = rec(id);
+    r.feeds.position = { data: data, ts: now(), src: src };
+    const lat = num(data.lat), lon = num(data.lon);
+    if (lat != null && Math.abs(lat) <= 90 && lon != null && Math.abs(lon) <= 180) pushTrack(r, lat, lon, 'msl', trackHeadingOf(data), 'position');
+  }
+  function onAck(id, data, src) {
+    const r = rec(id);
+    r.feeds.ack = { data: data, ts: now(), src: src };
+    if (data.event === 'online') {
+      if (data.settings && typeof data.settings === 'object') {
+        const nu = typeof data.settings.uas_id === 'string' ? data.settings.uas_id : null;
+        if (r.settingsUasSeen != null && nu != null && nu !== r.settingsUasSeen) r.identityChanged = true;
+        if (nu != null) r.settingsUasSeen = nu;
+        r.settings = data.settings;
+      }
+    } else applyAck(r, data);
+  }
+  return { onMessage: onMessage };
+})();
+/* ---------- ASTM F3411-22a decoders (brief §4.1 pack, §7.1-7.5) ---------- */
+const UUID0FFFA = '0000faff-0000-1000-8000-00805f9b34fb';
+const ACC = { 0: '≥18.5 km', 1: '3 km', 2: '930 m', 3: '370 m', 4: '185 m', 5: '93 m', 6: '30 m', 7: '10 m', 8: '3 m', 9: '1 m', 10: '<1 m' };
+function parse25(m) {
+  const out = { type: m[0] >> 4, ver: m[0] & 0x0F };
+  if (out.type === 0) { // Basic ID — msg[1] high nibble id_type, low nibble ua_type
+    out.id_type = (m[1] >> 4) & 0xF; out.ua_type = m[1] & 0x0F;
+    out.uas_id = ascii(m.slice(2, 22));
+  } else if (out.type === 1) { // Location/Vector
+    const f = m[1];
+    out.status = (f >> 4) & 0x0F; out.spd_mult = f & 1; out.height_type = (f >> 2) & 1;
+    out.dirDeg = m[2] === 0xFF ? null : m[2] + ((f >> 1) & 1 ? 180 : 0);
+    out.speed = m[3] === 0xFF ? null : ((f & 1) ? 63.75 + m[3] * 0.75 : m[3] * 0.25);
+    out.vspeed = m[4] === 0x80 ? null : (m[4] << 24 >> 24) * 0.5;
+    const la = i32le(m, 5), lo = i32le(m, 9);
+    out.lat = la === -2147483648 ? null : la / 1e7;
+    out.lon = lo === -2147483648 ? null : lo / 1e7;
+    const ab = u16le(m, 13), ag = u16le(m, 15), hh = u16le(m, 17);
+    out.alt_baro = ab === 0xFFFF ? null : ab * 0.5 - 1000;
+    out.alt_geo = ag === 0xFFFF ? null : ag * 0.5 - 1000;
+    out.height = hh === 0xFFFF ? null : hh * 0.5 - 1000;
+    out.h_acc = ACC[m[19] & 0xF] || null; out.v_acc = ACC[(m[19] >> 4) & 0xF] || null;
+    out.ts10 = u16le(m, 21); out.ts = out.ts10 >= 36000 ? null : out.ts10 / 10;
+    out.ts_acc = m[23];
+  } else if (out.type === 4) { // System
+    const f = m[1];
+    out.op_loc_type = f & 0x3; out.classification = (f >> 2) & 0x7;
+    const la = i32le(m, 2), lo = i32le(m, 6);
+    out.op_lat = la === -2147483648 ? null : la / 1e7;
+    out.op_lon = lo === -2147483648 ? null : lo / 1e7;
+    out.area_count = u16le(m, 10); out.area_radius = m[12] * 10;
+    const ce = u16le(m, 13), fl = u16le(m, 15), oa = u16le(m, 18);
+    out.area_ceiling = ce === 0xFFFF ? null : ce * 0.5 - 1000;
+    out.area_floor = fl === 0xFFFF ? null : fl * 0.5 - 1000;
+    out.eu_class = m[17] & 0xF; out.eu_category = (m[17] >> 4) & 0xF;
+    out.op_alt = oa === 0xFFFF ? null : oa * 0.5 - 1000;
+    const tsx = u32le(m, 20);
+    out.epoch2019 = tsx ? new Date(1546300800000 + tsx * 1000).toISOString() : null;
+  } else if (out.type === 3) { out.text = ascii(m.slice(1, 25)); }
+  else if (out.type === 5) { out.text = ascii(m.slice(1, 21)); }
+  else { out.raw = hexOf(m.slice(1)); }
+  return out;
+}
+function decodePack(hex) { // broadcast.pack: header F2 19 <count>, then count × 25-byte messages
+  const h = String(hex || '').replace(/[^0-9a-fA-F]/g, '');
+  if (h.length < 6) return null;
+  if (h.charAt(0).toLowerCase() !== 'f' || h.charAt(1) !== '2' || h.charAt(2) !== '1' || h.charAt(3) !== '9') return null;
+  let count = parseInt(h.substr(4, 2), 16);
+  if (!isFinite(count)) return null;
+  count = Math.min(count, 16);
+  const out = [];
+  for (let i = 0; i < count; i++) {
+    const off = 6 + i * 50;
+    if (off + 50 > h.length) break;
+    const b = new Uint8Array(25);
+    for (let j = 0; j < 25; j++) b[j] = parseInt(h.substr(off + j * 2, 2), 16);
+    if ((b[0] >> 4) > 6 && (b[0] >> 4) !== 15) continue;
+    out.push(parse25(b));
+  }
+  return out;
+}
+function parseVendor(dv) { // company 0xFFFF, payload after company id: ver, flags, ax ay az, mx my mz, heading
+  const b = new Uint8Array(dv.buffer || dv);
+  if (b.length < 3) return null;
+  const ver = b[0], flags = b[1];
+  if (ver !== 0x01) return { ver: ver, unknown: true, raw: hexOf(b) };
+  const rd16 = i => { const v = b[i] | (b[i + 1] << 8); return (v & 0x8000) ? v - 0x10000 : v; };
+  const dec = { ver: ver, flags: flags, disturbed: !!(flags & 8) };
+  if (flags & 1) dec.accel = [rd16(2) / 1000, rd16(4) / 1000, rd16(6) / 1000];
+  if (flags & 2) dec.mag = [rd16(8) / 10, rd16(10) / 10, rd16(12) / 10];
+  if ((flags & 4) && b.length > 14) dec.heading = b[14];
+  return dec;
+}
+
+/* ---------- BLE LE scan (brief §2.2, §7) ---------- */
+const BLE = (() => {
+  const BEACONS = new Map();
+  let scanRef = null;
+  const hasLE = () => !!(navigator.bluetooth && typeof navigator.bluetooth.requestLEScan === 'function');
+  function setState(v) { S.ble = v; setStatus('ble', v); }
+  async function start() {
+    if (!hasLE()) { toast(t('rid.noscan')); return; }
+    if (scanRef) return;
+    try {
+      scanRef = await navigator.bluetooth.requestLEScan({ acceptAllAdvertisements: true });
+      setState('on'); $('rid-state').textContent = t('rid.state.scanning');
+      $('rid-start').disabled = true; $('rid-stop').disabled = false;
+      toast(t('toast.scan.on'));
+    } catch (e) {
+      setState('off');
+      $('rid-state').textContent = e.message || String(e);
+      $('rid-start').disabled = false; $('rid-stop').disabled = true;
+    }
+  }
+  function stop() {
+    if (scanRef) { try { scanRef.stop(); } catch (e) {} scanRef = null; }
+    setState('off');
+    const st = $('rid-state'); if (st) st.textContent = t('rid.state.off');
+    const s1 = $('rid-start'); if (s1) s1.disabled = false;
+    const s2 = $('rid-stop'); if (s2) s2.disabled = true;
+    toast(t('toast.scan.off'));
+  }
+  function link(b, r) { b.mqttId = r.id; r.ble = b; if (b.msgs[1] && b.msgs[1].dec && b.msgs[1].dec.lat != null) pushTrack(r, b.msgs[1].dec.lat, b.msgs[1].dec.lon, 'hae', b.msgs[1].dec.dirDeg, 'ble'); }
+  function joinByUas(r) {
+    if (!r.uas_id) return;
+    BEACONS.forEach(b => { if (b.uas_id === r.uas_id && !b.mqttId) link(b, r); });
+  }
+  function joinExisting(b) {
+    let found = null;
+    DEVICES.forEach(r => { if (!found && r.uas_id === b.uas_id) found = r; });
+    if (found) link(b, found);
+  }
+  let raf = 0;
+  function schedule() { if (!raf) raf = requestAnimationFrame(() => { raf = 0; Views.renderAll(); }); }
+  function onAdvertisement(e) {
+    if (!scanRef) return;
+    const dev = e.device || {};
+    const bid = dev.id || dev.address || 'adv-' + BEACONS.size;
+    let b = BEACONS.get(bid);
+    if (!b) { b = { bid: bid, name: null, first: now(), last: 0, msgs: {}, vendor: null, lost: 0, rssi: null, counters: {}, mqttId: null, uas_id: null }; BEACONS.set(bid, b); }
+    b.last = now(); if (e.rssi != null) b.rssi = e.rssi; if (dev.name) b.name = dev.name;
+    if (e.serviceData && typeof e.serviceData.get === 'function') {
+      const dv = e.serviceData.get(UUID0FFFA);
+      if (dv) {
+        const bytes = new Uint8Array(dv.buffer || dv);
+        if (bytes[0] === 0x0D && bytes.length >= 26) {
+          const counter = bytes.length >= 27 ? bytes[1] : null;
+          const msg = bytes.length >= 27 ? bytes.slice(2, 27) : bytes.slice(1, 26);
+          const type = msg[0] >> 4;
+          if (type <= 6 || type === 15) {
+            if (counter != null && b.counters[type] != null) { const d = (counter - b.counters[type] + 256) % 256; if (d > 1) b.lost += d - 1; }
+            if (counter != null) b.counters[type] = counter;
+            const dec = parse25(msg);
+            b.msgs[type] = { dec: dec, ts: now(), counter: counter };
+            if (type === 0 && dec.uas_id && !b.uas_id) { b.uas_id = dec.uas_id; joinExisting(b); }
+            if (type === 1 && b.mqttId && dec.lat != null && dec.lon != null) pushTrack(rec(b.mqttId), dec.lat, dec.lon, 'hae', dec.dirDeg, 'ble');
+          }
+        }
+      }
+    }
+    if (e.manufacturerData && typeof e.manufacturerData.get === 'function') {
+      const mv = e.manufacturerData.get(0xFFFF);
+      if (mv) { const dec = parseVendor(mv); if (dec) b.vendor = { dec: dec, ts: now() }; }
+    }
+    schedule();
+  }
+  function init() {
+    if (hasLE()) { $('rid-controls').style.display = ''; $('rid-noscan').style.display = 'none'; }
+    else { $('rid-controls').style.display = 'none'; $('rid-noscan').style.display = ''; }
+    if (hasLE() && navigator.bluetooth.addEventListener) {
+      navigator.bluetooth.addEventListener('advertisementreceived', onAdvertisement);
+    }
+  }
+  return { hasLE: hasLE, start: start, stop: stop, scanning: () => !!scanRef, BEACONS: BEACONS, joinByUas: joinByUas, init: init };
+})();
+/* ---------- live map: multi-device, status colours, heading arrows, bounded tracks ---------- */
+const MapMod = (() => {
+  let map = null, markLayer = null, trackLayer = null, failed = false;
+  const tracksCache = new Map();
+  const COLOR = ['#9fb0c3', '#31d07e', '#4da3ff', '#ff6161', '#f5b83d'];
+  function ready() { return !!map; }
+  function show() {
+    if (failed) return;
+    if (typeof L === 'undefined') { failed = true; $('map').innerHTML = '<p class="hint" style="padding:12px">Map library could not load (offline?).</p>'; return; }
+    if (!map) {
+      map = L.map('map');
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap contributors' })
+        .on('tileerror', () => { const b = $('map-notiles'); if (b) b.style.display = ''; })
+        .addTo(map);
+      markLayer = L.layerGroup().addTo(map);
+      trackLayer = L.layerGroup().addTo(map);
+      map.setView([31.822077, 117.115362], 12);
+    }
+    setTimeout(() => { if (map) map.invalidateSize(); }, 60);
+    redraw();
+  }
+  let raf = 0;
+  function touch() { if (!map) return; if (!raf) raf = requestAnimationFrame(() => { raf = 0; redraw(); }); }
+  function devicePos(r) { // freshest of MQTT broadcast vs BLE Location, with provenance
+    const b = r.feeds.broadcast, bl = r.ble && r.ble.msgs[1];
+    let pos = null, prov = null, hdg = null, status = null, ts = 0;
+    if (b) { const lat = num(b.data.lat), lon = num(b.data.lon); if (lat != null && lon != null) { pos = [lat, lon]; prov = 'MQTT'; ts = b.ts; hdg = trackHeadingOf(b.data); status = num(b.data.status); } }
+    if (bl && bl.dec && bl.dec.lat != null && bl.dec.lon != null && bl.ts > ts) { pos = [bl.dec.lat, bl.dec.lon]; prov = 'BLE'; ts = bl.ts; hdg = bl.dec.dirDeg; status = bl.dec.status; }
+    if (!pos && r.track.length) { const l = r.track[r.track.length - 1]; pos = [l.lat, l.lon]; prov = l.src; hdg = l.heading; }
+    const blFresh = bl && (now() - bl.ts) < STALE.broadcast;
+    const stale = feedState(r, 'broadcast') !== 'fresh' && !blFresh;
+    return { pos: pos, prov: prov, hdg: hdg, status: status == null ? 2 : Math.max(0, Math.min(4, status)), stale: stale, ts: ts };
+  }
+  function redraw() {
+    if (!map) return;
+    markLayer.clearLayers();
+    let n = 0;
+    DEVICES.forEach(r => {
+      const st = devicePos(r);
+      if (!st.pos) return;
+      n++;
+      const color = COLOR[st.status] || COLOR[0];
+      const rot = st.hdg != null ? Math.round(st.hdg) : null;
+      const name = label(r);
+      const html = '<div class="ridmark"><div class="ring' + (st.stale ? ' dim' : '') + '" style="border-color:' + color + '">' +
+        (rot != null ? '<div class="arrow" style="transform:translateX(-50%) rotate(' + rot + 'deg);border-bottom-color:' + color + '"></div>' : '') +
+        '</div><div class="lbl">' + esc(name.slice(0, 14)) + '</div></div>';
+      const m = L.marker(st.pos, { icon: L.divIcon({ className: 'pulse-wrap', html: html, iconSize: [16, 16], iconAnchor: [8, 8] }) });
+      const info = [];
+      info.push((st.prov || '') + (st.stale ? ' (' + t('fresh.stale') + ')' : ''));
+      const b = r.feeds.broadcast;
+      if (b) { if (num(b.data.speed_mps) != null) info.push((num(b.data.speed_mps) * 3.6).toFixed(1) + ' ' + t('misc.kmh')); if (num(b.data.alt_geo_m) != null) info.push(num(b.data.alt_geo_m).toFixed(0) + ' ' + t('misc.m')); if (num(b.data.sats) != null) info.push(num(b.data.sats) + ' sat'); }
+      m.bindPopup('<b style="word-break:break-all">' + esc(name) + '</b><br><span class="mut ltr">' + esc(r.id) + '</span><br>' + esc(info.filter(Boolean).join(' • ')));
+      m.addTo(markLayer);
+      const tl = r.track;
+      const cache = tracksCache.get(r.id);
+      if (tl.length > 1) {
+        const pts = tl.map(p => [p.lat, p.lon]);
+        if (cache) cache.setLatLngs(pts);
+        else { const pl = L.polyline(pts, { color: color, weight: 2.5, opacity: 0.75 }); tracksCache.set(r.id, pl); pl.addTo(trackLayer); }
+      } else if (cache) { trackLayer.removeLayer(cache); tracksCache.delete(r.id); }
+    });
+    tracksCache.forEach((pl, id) => { if (!DEVICES.has(id) || !(DEVICES.get(id).track.length > 1)) { trackLayer.removeLayer(pl); tracksCache.delete(id); } });
+    const mi = $('map-info');
+    if (mi) mi.textContent = n ? t('map.info').replace('{n}', n) : t('map.none');
+  }
+  function fitAll() {
+    if (!map) return;
+    const pts = [];
+    DEVICES.forEach(r => { r.track.forEach(p => pts.push([p.lat, p.lon])); });
+    if (pts.length) map.fitBounds(L.latLngBounds(pts).pad(0.25));
+  }
+  function clearTracks() { DEVICES.forEach(r => { r.track = []; }); tracksCache.forEach(pl => trackLayer.removeLayer(pl)); tracksCache.clear(); redraw(); }
+  return { ready: ready, show: show, touch: touch, fitAll: fitAll, clearTracks: clearTracks, devicePos: devicePos, COLOR: COLOR };
+})();
+
+/* ---------- per-device route map on the detail page ---------- */
+const DetMap = (() => {
+  let map = null, line = null, marker = null, devId = null, failed = false;
+  function show(id) {
+    const box = $('det-map'); if (!box) return;
+    const r = DEVICES.get(id);
+    if (typeof L === 'undefined') {
+      if (!failed) { failed = true; box.innerHTML = '<p class="hint" style="padding:10px">Map library could not load (offline?).</p>'; }
+      const info = $('det-map-info'); if (info) info.textContent = '';
+      return;
+    }
+    if (!map) {
+      map = L.map(box);
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap contributors' }).addTo(map);
+      map.setView([31.822077, 117.115362], 4);
+    }
+    if (devId !== id) { // switched device → drop old route and re-fit
+      devId = id;
+      if (line) { line.remove(); line = null; }
+      if (marker) { marker.remove(); marker = null; }
+    }
+    const info = $('det-map-info');
+    const pts = (r && r.track) ? r.track.map(p => [p.lat, p.lon]) : [];
+    if (!pts.length) {
+      if (line) { line.remove(); line = null; }
+      if (marker) { marker.remove(); marker = null; }
+      if (info) info.textContent = t('det.map.none');
+      setTimeout(() => { if (map) map.invalidateSize(); }, 60);
+      return;
+    }
+    const st = r ? MapMod.devicePos(r) : null;
+    const color = st ? (MapMod.COLOR[st.status] || MapMod.COLOR[0]) : MapMod.COLOR[0];
+    const last = pts[pts.length - 1];
+    if (!line) line = L.polyline(pts, { color: color, weight: 3, opacity: 0.85 }).addTo(map);
+    else { line.setLatLngs(pts); line.setStyle({ color: color }); }
+    const rot = (st && st.hdg != null) ? Math.round(st.hdg) : null;
+    const mhtml = '<div class="ridmark"><div class="ring' + (st && st.stale ? ' dim' : '') + '" style="border-color:' + color + '">' +
+      (rot != null ? '<div class="arrow" style="transform:translateX(-50%) rotate(' + rot + 'deg);border-bottom-color:' + color + '"></div>' : '') +
+      '</div><div class="lbl">' + esc(label(r).slice(0, 14)) + '</div></div>';
+    if (!marker) marker = L.marker(last, { icon: L.divIcon({ className: 'pulse-wrap', html: mhtml, iconSize: [16, 16], iconAnchor: [8, 8] }) }).addTo(map);
+    else { marker.setLatLng(last); marker.setIcon(L.divIcon({ className: 'pulse-wrap', html: mhtml, iconSize: [16, 16], iconAnchor: [8, 8] })); }
+    if (map.__fittedFor !== id) { // fit once per opened device, then keep the user's viewport
+      map.__fittedFor = id;
+      map.fitBounds(L.latLngBounds(pts).pad(0.35));
+      if (pts.length === 1) map.setZoom(15);
+    }
+    if (info) info.textContent = t('det.map.fixes').replace('{n}', pts.length) + ' · ' + (r.trackSrc === 'msl' ? t('det.tracksrc.msl') : t('det.tracksrc.hae'));
+    setTimeout(() => { if (map) map.invalidateSize(); }, 60);
+  }
+  return { show: show };
+})();
+
+/* ---------- views ---------- */
+const Views = (() => {
+  const VIEWS = ['devices', 'map', 'rid', 'scan', 'commands', 'history', 'detail', 'settings'];
+  let current = 'devices', detailId = null, histTab = 'msgs';
+  function show(v) {
+    current = v;
+    VIEWS.forEach(x => { const el = $('view-' + x); if (el) el.classList.toggle('active', x === v); });
+    document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.nav === v));
+    if (v === 'map') MapMod.show();
+    if (v === 'history') renderHistory();
+    if (v === 'settings') renderEst();
+    if (v === 'commands') renderCmdSelect();
+    if (v !== 'scan') Scan.stop();
+    window.scrollTo(0, 0);
+  }
+  function renderAll() {
+    renderAlerts(); renderDevices(); renderFeeds();
+    if (current === 'map') MapMod.touch();
+    if (current === 'detail' && detailId && DEVICES.has(detailId)) renderDetail(detailId);
+    if (current === 'rid') renderRid();
+    if (current === 'commands') { renderCmdSelect(); updateInflight(); }
+  }
+  /* ----- alerts ----- */
+  let lastAlerts = [];
+  function renderAlerts() {
+    lastAlerts = computeAlerts();
+    const list = $('alert-list'), card = $('alert-card'), chip = $('chip-alerts'), badge = $('nav-alertbadge'), cnt = $('alert-count');
+    if (!list) return;
+    if (!lastAlerts.length) { list.innerHTML = '<p class="hint" style="margin:0">' + esc(t('alert.none')) + '</p>'; card.style.display = ''; }
+    else {
+      list.innerHTML = lastAlerts.map(a => {
+        const r = DEVICES.get(a.id);
+        const who = r ? label(r) : a.id;
+        const extra = a.extra ? ' (' + esc(a.extra) + ')' : '';
+        return '<div class="alert ' + a.sev + '"><b>' + esc(t(a.key)) + extra + '</b><span class="mut">' + esc(who) + '</span></div>';
+      }).join('');
+      card.style.display = '';
+    }
+    if (chip) chip.style.display = lastAlerts.length ? '' : 'none';
+    if (cnt) cnt.textContent = lastAlerts.length;
+    if (badge) { badge.style.display = lastAlerts.length ? '' : 'none'; badge.textContent = lastAlerts.length; }
+  }
+  /* ----- device list (brief §8) ----- */
+  function fmtFix(r) {
+    const st = r.feeds.status && r.feeds.status.data;
+    const sats = st ? num(st.sats) : null;
+    const b = r.feeds.broadcast;
+    const s2 = b ? num(b.data.sats) : null;
+    const s = sats != null ? sats : s2;
+    return s != null ? s + ' sat' : '—';
+  }
+  function fmtBatt(r) {
+    const st = r.feeds.status && r.feeds.status.data;
+    const pct = st ? num(st.vbat_pct) : null;
+    return pct != null ? Math.round(pct) + '%' : '—';
+  }
+  function devStatus(r) {
+    const b = r.feeds.broadcast;
+    if (b) { const s = num(b.data.status); if (s != null) return Math.max(0, Math.min(4, s)); }
+    if (r.ble && r.ble.msgs[1]) { const s = r.ble.msgs[1].dec.status; if (s != null) return Math.max(0, Math.min(4, s)); }
+    const st = r.feeds.status && r.feeds.status.data;
+    if (st && num(st.status) != null) return Math.max(0, Math.min(4, num(st.status)));
+    return 0;
+  }
+  function lastSeen(r) {
+    let ts = r.firstSeen;
+    FEEDS_KEYS.forEach(f => { if (r.feeds[f] && r.feeds[f].ts > ts) ts = r.feeds[f].ts; });
+    if (r.ble && r.ble.last > ts) ts = r.ble.last;
+    return ts;
+  }
+  function renderDevices() {
+    const wrap = $('dev-list'); if (!wrap) return;
+    let items = [...DEVICES.values()];
+    const flt = $('dev-filter') ? $('dev-filter').value : 'all';
+    if (flt === 'air') items = items.filter(r => devStatus(r) === 2);
+    else if (flt === 'ground') items = items.filter(r => devStatus(r) === 1);
+    else if (flt === 'emerg') items = items.filter(r => devStatus(r) === 3);
+    else if (flt === 'live') items = items.filter(r => feedState(r, 'broadcast') === 'fresh');
+    else if (flt === 'stale') items = items.filter(r => FEEDS_KEYS.some(f => feedState(r, f) === 'stale'));
+    const srt = $('dev-sort') ? $('dev-sort').value : 'fresh';
+    if (srt === 'id') items.sort((a, b) => a.id.localeCompare(b.id));
+    else if (srt === 'status') items.sort((a, b) => devStatus(b) - devStatus(a));
+    else items.sort((a, b) => lastSeen(b) - lastSeen(a));
+    if (!items.length) { wrap.innerHTML = '<p class="hint">' + esc(t('dev.none')) + '</p>'; return; }
+    wrap.innerHTML = items.map(r => {
+      const stNum = devStatus(r);
+      const noFix = r.feeds.status && r.feeds.status.data && r.feeds.status.data.fix === false && !r.feeds.broadcast;
+      const dots = FEEDS_KEYS.filter(f => f !== 'ack').map(f => {
+        const s = feedState(r, f);
+        return '<span title="' + esc(t('feed.' + f)) + '"><i class="fdot ' + (s === 'fresh' ? '' : s === 'stale' ? 'stale' : 'never') + '"></i>' + esc(t('feed.' + f).replace(/ \(.*\)/, '')) + '</span>';
+      }).join('');
+      const prov = r.ble ? t('det.prov') + ': MQTT + BLE' : '';
+      return '<div class="dcard" data-dev="' + esc(r.id) + '">' +
+        '<div class="d1"><span class="pill st' + stNum + '">' + esc(t('st.' + stNum)) + '</span><b>' + esc(label(r)) + '</b>' +
+        '<span class="mut ltr" style="font-size:11px">' + esc(r.id) + '</span>' +
+        (r.pendingCmd ? '<span class="mut">' + esc(t('cmd.inflight')) + '</span>' : '') + '</div>' +
+        '<div class="d2">' + dots +
+        '<span>' + esc(t('f.uas_id')) + ': <b class="ltr">' + esc(r.uas_id || '—') + '</b></span>' +
+        '<span>' + esc(t('f.fix')) + ': ' + esc(fmtFix(r)) + '</span>' +
+        '<span>' + esc(t('f.vbat')) + ': ' + esc(fmtBatt(r)) + '</span>' +
+        (prov ? '<span class="ltr">' + esc(prov) + '</span>' : '') +
+        '<span>' + esc(t('dev.lastseen')) + ': ' + fdt(lastSeen(r)) + '</span>' +
+        (noFix ? '<span style="color:var(--warn)">' + esc(t('dev.nobroadcast')) + '</span>' : '') +
+        '</div></div>';
+    }).join('');
+    wrap.querySelectorAll('.dcard').forEach(el => el.addEventListener('click', () => openDetail(el.dataset.dev)));
+  }
+  function renderFeeds() {
+    ['broadcast', 'sensors', 'status', 'position'].forEach(f => {
+      let fresh = 0, stale = 0;
+      DEVICES.forEach(r => { const s = feedState(r, f); if (s === 'fresh') fresh++; else if (s === 'stale') stale++; });
+      const d = $('cd-' + f), sub = $('sub-' + f);
+      if (d) d.className = 'dot ' + (fresh ? 'ok' : stale ? 'warn' : 'off');
+      if (sub) sub.textContent = DEVICES.size ? fresh + '/' + DEVICES.size + ' ' + t('fresh.fresh') + (stale ? ' · ' + stale + ' ' + t('fresh.stale') : '') : '—';
+    });
+  }
+  return { show: show, renderAll: renderAll, renderDevices: renderDevices, renderAlerts: renderAlerts, renderFeeds: renderFeeds, getDetail: () => detailId, setDetail: v => { detailId = v; }, getHist: () => histTab, setHist: v => { histTab = v; } };
+})();
+const FEEDS_KEYS = ['broadcast', 'sensors', 'status', 'position', 'ack'];
+function openDetail(id) { Views.setDetail(id); Views.show('detail'); Views.renderDetail(id); }
+/* ---------- device detail (brief §8) ---------- */
+const vv = x => (x == null || x === '' ? '—' : String(x));
+function kvRow(k, v, ltrVal) { return '<div class="kv-row"><span>' + esc(k) + '</span><b' + (ltrVal ? ' class="ltr"' : '') + '>' + esc(v) + '</b></div>'; }
+function locSummary(d) {
+  const parts = [];
+  if (d.lat != null && d.lon != null) parts.push(t('f.lat') + ' ' + d.lat.toFixed(5) + ', ' + t('f.lon') + ' ' + d.lon.toFixed(5));
+  if (d.speed != null) parts.push(t('f.speed') + ' ' + d.speed.toFixed(2) + ' ' + t('misc.mps'));
+  if (d.dirDeg != null) parts.push(t('f.course') + ' ' + Math.round(d.dirDeg) + '°');
+  if (d.alt_geo != null) parts.push(t('f.alt_geo') + ' ' + d.alt_geo.toFixed(1) + ' ' + t('misc.m'));
+  if (d.alt_baro != null) parts.push('baro ' + d.alt_baro.toFixed(1) + ' ' + t('misc.m'));
+  if (d.height != null) parts.push('h ' + d.height.toFixed(1) + ' ' + t('misc.m'));
+  if (d.vspeed != null) parts.push('v ' + d.vspeed.toFixed(1) + ' ' + t('misc.mps'));
+  if (d.status != null) parts.push(t('st.' + (d.status & 15)));
+  if (d.ts != null) parts.push('+' + d.ts.toFixed(1) + ' ' + t('misc.s'));
+  return parts.join(' • ') || '—';
+}
+function msgLine(dec) {
+  if (dec.type === 0) return t('idt.' + (dec.id_type <= 4 ? dec.id_type : 'r')) + ' — ' + t('f.uas_id') + ': ' + (dec.uas_id || '—') + ' — ' + t('f.ua') + ' ' + t('ua.' + (dec.ua_type <= 4 ? dec.ua_type : 'r'));
+  if (dec.type === 1) return 'Location/Vector — ' + locSummary(dec) + (dec.h_acc ? ' • hAcc ' + dec.h_acc : '') + (dec.v_acc ? ' • vAcc ' + dec.v_acc : '');
+  if (dec.type === 4) {
+    const parts = ['System'];
+    if (dec.op_lat != null && dec.op_lon != null) parts.push(t('f.op_lat') + ' ' + dec.op_lat.toFixed(5) + ', ' + t('f.op_lon') + ' ' + dec.op_lon.toFixed(5));
+    parts.push(t('f.op_loctype') + ' ' + t('oploc.' + (dec.op_loc_type <= 2 ? dec.op_loc_type : 0)));
+    if (dec.area_count != null) parts.push('area ' + dec.area_count + ' × r' + dec.area_radius + ' ' + t('misc.m'));
+    if (dec.epoch2019) parts.push(dec.epoch2019.replace('T', ' ').slice(0, 19) + 'Z');
+    return parts.join(' • ');
+  }
+  if (dec.type === 3) return 'Self-ID — ' + (dec.text || '—');
+  if (dec.type === 5) return 'Operator ID — ' + (dec.text || '—');
+  if (dec.type === 2) return 'Auth — ' + (dec.raw || '').slice(0, 40) + '…';
+  return dec.type === 15 ? 'Message pack' : 'type ' + dec.type;
+}
+function renderDetail(id) {
+  const r = DEVICES.get(id);
+  if (!r) { $('det-title').textContent = id; $('det-body').innerHTML = '<p class="hint">' + esc(t('dev.none')) + '</p>'; DetMap.show(id); return; }
+  $('det-title').textContent = label(r);
+  const b = r.feeds.broadcast ? r.feeds.broadcast.data : null;
+  const st = r.feeds.status ? r.feeds.status.data : null;
+  const se = r.feeds.sensors ? r.feeds.sensors.data : null;
+  const s = r.settings || {};
+  let html = '';
+  // identity
+  html += '<div class="card"><h3>' + esc(t('det.h.identity')) + '</h3><div class="kv">' +
+    kvRow(t('f.uas_id'), r.uas_id || s.uas_id || '—', true) +
+    kvRow('ID', r.id, true) +
+    kvRow(t('f.id_type'), t('idt.' + ((num(s.id_type) != null && s.id_type <= 4) ? s.id_type : 'r'))) +
+    kvRow(t('f.ua_type'), t('ua.' + ((num(s.ua_type) != null && s.ua_type <= 4) ? s.ua_type : 'r'))) +
+    kvRow(t('f.operator_id'), s.operator_id || '—', true) +
+    (num(s.rid_mqtt_interval_s) != null ? kvRow(t('f.rid_interval'), s.rid_mqtt_interval_s + ' ' + t('misc.s') + (num(s.ble_interval_ms) != null ? ' · BLE ' + s.ble_interval_ms + '/' + s.ble_adv_interval_ms + ' ms' : '')) : '') +
+    kvRow(t('f.status'), t('st.' + (b ? (num(b.status) != null ? Math.max(0, Math.min(4, num(b.status))) : 0) : 0)) + (s.status_source ? ' (' + t('ssrc.' + (s.status_source === 'motion' ? 'motion' : 'fixed')) + ')' : '')) +
+    kvRow(t('det.prov'), (r.feeds.broadcast ? 'MQTT' : '') + (r.ble ? ' + BLE' : '') || '—', true) +
+    '</div><p class="hint">' + esc(r.trackSrc === 'msl' ? t('det.tracksrc.msl') : t('det.tracksrc.hae')) + '</p></div>';
+  // remote ID
+  const hasBleLoc = r.ble && r.ble.msgs[1];
+  if (!b && !hasBleLoc) {
+    const noFix = st && st.fix === false;
+    html += '<div class="card"><h3>' + esc(t('det.h.rid')) + '</h3><p class="hint">' + esc(noFix ? t('det.nofix') : t('det.norid')) + '</p></div>';
+  } else {
+    html += '<div class="card"><h3>' + esc(t('det.h.rid')) + '</h3><div class="kv">';
+    if (b) {
+      html += kvRow(t('f.utc'), b.utc || '—', true) +
+        kvRow(t('f.lat') + ' / ' + t('f.lon'), (num(b.lat) != null ? b.lat.toFixed(6) : '—') + ' / ' + (num(b.lon) != null ? b.lon.toFixed(6) : '—'), true) +
+        kvRow(t('f.alt_geo'), num(b.alt_geo_m) != null ? b.alt_geo_m + ' ' + t('misc.m') : '—', true) +
+        kvRow(t('f.speed'), num(b.speed_mps) != null ? b.speed_mps + ' ' + t('misc.mps') : '—', true) +
+        kvRow(t('f.course'), num(b.course_deg) != null ? b.course_deg + '°' : '—', true) +
+        (b.heading_deg !== undefined ? kvRow(t('f.heading'), num(b.heading_deg) != null ? b.heading_deg + '°' : '—', true) : '') +
+        kvRow(t('f.sats'), num(b.sats) != null ? b.sats : '—', true);
+      const pack = decodePack(b.pack);
+      if (pack && pack.length) html += '</div><p class="hint ltr" style="word-break:break-all">pack: ' + esc(String(b.pack).slice(0, 60)) + '…</p><div class="kv">' + pack.map(d => kvRow('ASTM ' + d.type, msgLine(d), true)).join('');
+    }
+    if (hasBleLoc) html += kvRow('BLE ' + t('rid.vendor').replace(/sensor.*/, 'location'), locSummary(r.ble.msgs[1].dec), true);
+    if (r.ble && r.ble.msgs[0]) html += kvRow('BLE Basic ID', (r.ble.msgs[0].dec.uas_id || '—') + ' (' + t('idt.' + (r.ble.msgs[0].dec.id_type <= 4 ? r.ble.msgs[0].dec.id_type : 'r')) + ')', true);
+    if (r.ble && r.ble.msgs[4]) html += kvRow('BLE System', msgLine(r.ble.msgs[4].dec), true);
+    html += '</div></div>';
+  }
+  // sensors
+  const vd = r.ble && r.ble.vendor ? r.ble.vendor.dec : null;
+  const magVec = se && se.mag_ut ? se.mag_ut : (vd && vd.mag ? vd.mag : null);
+  html += '<div class="card"><h3>' + esc(t('det.h.sensors')) + '</h3><div class="kv">';
+  if (se) {
+    const a = se.accel_g;
+    html += kvRow(t('f.accel'), a ? '[' + a.map(x => (+x).toFixed(3)).join(', ') + ']' : (se.accel_g === null ? '—' : '—'), true) +
+      kvRow(t('f.magnitude'), num(se.magnitude_g) != null ? (+se.magnitude_g).toFixed(3) + ' g' : '—', true) +
+      kvRow(t('f.mag'), magVec ? '[' + magVec.map(x => (+x).toFixed(1)).join(', ') + '] µT' : '—', true) +
+      kvRow(t('f.field'), num(se.field_ut) != null ? (+se.field_ut).toFixed(1) + ' µT' : '—', true) +
+      kvRow(t('f.pitch'), num(se.pitch_deg) != null ? se.pitch_deg + '°' : '—', true) +
+      kvRow(t('f.roll'), num(se.roll_deg) != null ? se.roll_deg + '°' : '—', true) +
+      kvRow(t('f.heading'), num(se.heading_deg) != null ? se.heading_deg + '°' : '—', true) +
+      kvRow(t('f.activity'), num(se.activity_g) != null ? (+se.activity_g).toFixed(4) + ' g' : '—', true) +
+      kvRow(t('f.disturbed'), se.disturbed ? t('misc.true') : t('misc.false'));
+  } else if (vd) {
+    html += kvRow(t('f.accel'), vd.accel ? '[' + vd.accel.map(x => x.toFixed(3)).join(', ') + ']' : '—', true) +
+      kvRow(t('f.mag'), vd.mag ? '[' + vd.mag.map(x => x.toFixed(1)).join(', ') + '] µT' : '—', true) +
+      kvRow(t('f.heading'), vd.heading != null ? vd.heading + '°' : '—', true);
+  } else html += '<p class="hint">' + dash() + '</p>';
+  if (vd && vd.disturbed) html += kvRow(t('f.disturbed'), t('misc.true'));
+  html += '</div></div>';
+  // link health
+  html += '<div class="card"><h3>' + esc(t('det.h.link')) + '</h3><div class="kv">';
+  if (st) {
+    const h = st.history && typeof st.history === 'object' ? st.history : {};
+    html += kvRow(t('f.vbat'), (num(st.vbat_pct) != null ? Math.round(st.vbat_pct) + '%' : '—') + (num(st.vbat_mv) != null ? ' (' + st.vbat_mv + ' mV)' : ''), true) +
+      kvRow(t('f.csq'), num(st.csq) != null ? st.csq + ' / 31' : '—', true) +
+      kvRow(t('f.online'), st.online ? t('misc.true') : t('misc.false')) +
+      kvRow(t('f.fix'), (st.fix ? t('misc.true') : t('misc.false')) + (num(st.sats) != null ? ' · ' + st.sats + ' sat' : '') + (num(st.hdop) != null ? ' · HDOP ' + st.hdop : '')) +
+      kvRow(t('f.gnss_rx'), num(st.gnss_rx) != null ? st.gnss_rx : '—', true) +
+      kvRow(t('f.queue'), num(st.queue) != null ? st.queue : '—', true) +
+      kvRow(t('f.dropped'), num(h.dropped) != null ? h.dropped : '—', true) +
+      kvRow(t('f.uptime'), num(st.uptime_s) != null ? Math.round(st.uptime_s) + ' ' + t('misc.s') : '—', true) +
+      kvRow(t('f.power_save'), st.power_save ? t('misc.true') : t('misc.false')) +
+      kvRow(t('f.board'), (st.board || '—') + ' · ' + (st.fw || '?'), true) +
+      (st.epo && typeof st.epo === 'object' ? kvRow('EPO', 'req ' + vv(st.epo.requests) + ' / sent ' + vv(st.epo.sent) + ' / ok ' + vv(st.epo.accepted), true) : '');
+  } else html += '<p class="hint">' + dash() + '</p>';
+  html += '</div></div>';
+  // raw last message per topic
+  html += '<div class="card"><h3>' + esc(t('det.h.raw')) + '</h3>';
+  let any = false;
+  const TOPIC_OF = { broadcast: 'rid/<id>/broadcast', sensors: 'telemetry/<id>/sensors', status: 'telemetry/<id>/status', position: 'tracker/<id>/position', ack: 'rid/<id>/ack' };
+  FEEDS_KEYS.forEach(f => {
+    if (!r.feeds[f]) return;
+    any = true;
+    html += '<p class="hint" style="margin-bottom:2px"><b class="ltr">' + esc(TOPIC_OF[f].replace('<id>', r.id)) + '</b> · ' + fdt(r.feeds[f].ts) + ' · ' + esc(r.feeds[f].src) + '</p><div class="log ltr" style="max-height:110px">' + esc(JSON.stringify(r.feeds[f].data)) + '</div>';
+  });
+  if (!any) html += '<p class="hint">' + dash() + '</p>';
+  html += '</div>';
+  $('det-body').innerHTML = html;
+  DetMap.show(id);
+}
+/* ---------- RID beacon list ---------- */
+function renderRid() {
+  const wrap = $('rid-list'); if (!wrap) return;
+  const items = [...BLE.BEACONS.values()].sort((a, b) => b.last - a.last);
+  if (!items.length) { wrap.innerHTML = '<p class="hint">' + esc(t('rid.none')) + '</p>'; return; }
+  wrap.innerHTML = items.map(b => {
+    const bid = b.bid.length > 20 ? b.bid.slice(0, 8) + '…' : b.bid;
+    let inner = '<div class="d1"><b class="ltr">' + esc(b.uas_id || bid) + '</b>' +
+      (b.name ? '<span class="mut">' + esc(b.name) + '</span>' : '') +
+      '<span class="mut ltr">' + (b.rssi != null ? 'RSSI ' + b.rssi + ' dBm' : '') + '</span>' +
+      '<span class="mut">' + b.lost + ' ' + esc(t('rid.lost')) + '</span>' +
+      '<span class="' + (b.mqttId ? 'mut' : 'mut') + '">' + (b.mqttId ? esc(t('rid.join')) + ' · ' + esc(b.mqttId) : esc(t('rid.nojoin'))) + '</span></div><div class="kv">';
+    if (b.msgs[0]) inner += kvRow('Basic ID', (b.msgs[0].dec.uas_id || '—') + ' — ' + t('idt.' + (b.msgs[0].dec.id_type <= 4 ? b.msgs[0].dec.id_type : 'r')) + ' — ' + t('ua.' + (b.msgs[0].dec.ua_type <= 4 ? b.msgs[0].dec.ua_type : 'r')), true);
+    if (b.msgs[1]) inner += kvRow('Location', locSummary(b.msgs[1].dec), true);
+    if (b.msgs[4]) inner += kvRow('System', msgLine(b.msgs[4].dec), true);
+    if (b.msgs[3]) inner += kvRow('Self-ID', b.msgs[3].dec.text || '—', true);
+    if (b.msgs[5]) inner += kvRow('Operator ID', b.msgs[5].dec.text || '—', true);
+    if (b.vendor) {
+      const d = b.vendor.dec;
+      inner += kvRow(t('rid.vendor'), d.unknown ? 'v' + d.ver + ' (raw ' + d.raw.slice(0, 20) + ')' : [d.accel ? 'a[' + d.accel.map(x => x.toFixed(2)).join(',') + '] g' : '', d.mag ? 'm[' + d.mag.map(x => x.toFixed(0)).join(',') + '] µT' : '', d.heading != null ? d.heading + '°' : '', d.disturbed ? t('f.disturbed') : ''].filter(Boolean).join(' • '), true);
+    }
+    inner += '</div>';
+    return '<div class="dcard" style="cursor:default">' + inner + '</div>';
+  }).join('');
+}
+/* ---------- commands form (brief §6) ---------- */
+function optList(pairs, cur) { return pairs.map(p => '<option value="' + p[0] + '"' + (String(p[0]) === String(cur) ? ' selected' : '') + '>' + esc(p[1]) + '</option>').join(''); }
+function buildStaticOptions() {
+  const idt = []; for (let i = 0; i <= 15; i++) idt.push([i, t(i <= 4 ? 'idt.' + i : 'idt.r') + ' (' + i + ')']);
+  const ua = []; for (let i = 0; i <= 15; i++) ua.push([i, t(i <= 4 ? 'ua.' + i : 'ua.r') + ' (' + i + ')']);
+  const stl = []; for (let i = 0; i <= 4; i++) stl.push([i, t('st.' + i) + ' (' + i + ')']);
+  const opl = []; for (let i = 0; i <= 2; i++) opl.push([i, t('oploc.' + i) + ' (' + i + ')']);
+  $('f-id-type').innerHTML = optList(idt, 1);
+  $('f-ua-type').innerHTML = optList(ua, 2);
+  $('f-status').innerHTML = optList(stl, 2);
+  $('f-op-loctype').innerHTML = optList(opl, 0);
+}
+function renderCmdSelect() {
+  const sel = $('cmd-dev'); if (!sel) return;
+  const cur = sel.value;
+  const ids = [...DEVICES.keys()].sort();
+  sel.innerHTML = ids.map(id => '<option value="' + esc(id) + '">' + esc(label(DEVICES.get(id))) + ' — ' + esc(id) + '</option>').join('');
+  if (ids.indexOf(cur) >= 0) sel.value = cur;
+  else if (Views.getDetail() && ids.indexOf(Views.getDetail()) >= 0) sel.value = Views.getDetail();
+  updateInflight();
+}
+function updateInflight() {
+  const sel = $('cmd-dev'); if (!sel) return;
+  const r = DEVICES.get(sel.value);
+  const busy = !!(r && r.pendingCmd);
+  $('cmd-inflight').style.display = busy ? '' : 'none';
+  ['cmd-set', 'cmd-get', 'cmd-clear', 'cmd-board-query', 'cmd-board-send'].forEach(x => { const b = $(x); if (b) b.disabled = busy; });
+}
+function fillCmdForm(s) {
+  s = s && typeof s === 'object' ? s : {};
+  $('f-uas-id').value = typeof s.uas_id === 'string' ? s.uas_id : '';
+  $('f-op-id').value = typeof s.operator_id === 'string' ? s.operator_id : '';
+  if (num(s.id_type) != null) $('f-id-type').value = String(s.id_type);
+  if (num(s.ua_type) != null) $('f-ua-type').value = String(s.ua_type);
+  if (num(s.status) != null) $('f-status').value = String(s.status);
+  $('f-status-source').value = s.status_source === 'motion' ? 'motion' : 'fixed';
+  if (num(s.operator_location_type) != null) $('f-op-loctype').value = String(s.operator_location_type);
+  $('f-op-lat').value = num(s.operator_lat) != null ? String(s.operator_lat) : '';
+  $('f-op-lon').value = num(s.operator_lon) != null ? String(s.operator_lon) : '';
+  $('f-op-alt').value = num(s.operator_alt_m) != null ? String(s.operator_alt_m) : '';
+  $('f-rid-int').value = String(num(s.rid_mqtt_interval_s) != null ? s.rid_mqtt_interval_s : 1);
+  $('f-ble-int').value = String(num(s.ble_interval_ms) != null ? s.ble_interval_ms : 200);
+  $('f-ble-adv').value = String(num(s.ble_adv_interval_ms) != null ? s.ble_adv_interval_ms : 100);
+}
+function collectCmdForm() {
+  const errors = [];
+  const s = {
+    uas_id: $('f-uas-id').value.trim(),
+    operator_id: $('f-op-id').value.trim(),
+    id_type: parseInt($('f-id-type').value, 10),
+    ua_type: parseInt($('f-ua-type').value, 10),
+    status: parseInt($('f-status').value, 10),
+    status_source: $('f-status-source').value,
+    operator_location_type: parseInt($('f-op-loctype').value, 10),
+    operator_lat: $('f-op-lat').value.trim() === '' ? null : parseFloat($('f-op-lat').value),
+    operator_lon: $('f-op-lon').value.trim() === '' ? null : parseFloat($('f-op-lon').value),
+    operator_alt_m: $('f-op-alt').value.trim() === '' ? null : parseFloat($('f-op-alt').value)
+  };
+  s.rid_mqtt_interval_s = parseInt($('f-rid-int').value, 10);
+  s.ble_interval_ms = parseInt($('f-ble-int').value, 10);
+  s.ble_adv_interval_ms = parseInt($('f-ble-adv').value, 10);
+  if (s.uas_id.length > 20) errors.push(t('f.uas_id') + ': ≤ 20');
+  if (s.operator_id.length > 20) errors.push(t('f.operator_id') + ': ≤ 20');
+  if (s.operator_lat != null && (s.operator_lat < -90 || s.operator_lat > 90 || !isFinite(s.operator_lat))) errors.push(t('f.op_lat') + ': −90…90');
+  if (s.operator_lon != null && (s.operator_lon < -180 || s.operator_lon > 180 || !isFinite(s.operator_lon))) errors.push(t('f.op_lon') + ': −180…180');
+  if (s.operator_alt_m != null && (s.operator_alt_m < -1000 || s.operator_alt_m > 31767 || !isFinite(s.operator_alt_m))) errors.push(t('f.op_alt') + ': −1000…31767');
+  if (!Number.isInteger(s.rid_mqtt_interval_s) || s.rid_mqtt_interval_s < 1 || s.rid_mqtt_interval_s > 600) errors.push(t('f.rid_interval') + ': 1–600');
+  if (!Number.isInteger(s.ble_interval_ms) || s.ble_interval_ms < 100 || s.ble_interval_ms > 2000) errors.push(t('f.ble_interval') + ': 100–2000');
+  if (!Number.isInteger(s.ble_adv_interval_ms) || s.ble_adv_interval_ms < 20 || s.ble_adv_interval_ms > 1000) errors.push(t('f.ble_adv') + ': 20–1000');
+  return { settings: s, errors: errors };
+}
+function cmdReply(data, err) {
+  const el = $('cmd-reply'); if (!el) return;
+  if (err) { el.innerHTML = '<div class="errbox">' + esc(err) + '</div>'; return; }
+  if (!data || typeof data !== 'object') { el.innerHTML = ''; return; }
+  const errs = Array.isArray(data.errors) ? data.errors : [];
+  const app = Array.isArray(data.applied) ? data.applied : [];
+  let html = '';
+  if (errs.length || data.ok === false) html += '<div class="errbox"><b>' + esc(t('cmd.errors')) + '</b><br>' + errs.map(e => esc(e)).join('<br>') + '</div>';
+  if (data.board != null) html += '<div class="okbox"><b>' + esc(t('cmd.board')) + '</b>: ' + esc(String(data.board)) + (Array.isArray(data.available) && data.available.length ? ' · ' + esc(t('cmd.avail')) + ': ' + esc(data.available.join(', ')) : '') + '</div>';
+  if (Array.isArray(data.available) && data.available.length) { const cur = $('cmd-board-cur'); if (data.board != null && cur) cur.value = String(data.board); const av = $('cmd-board-avail'); if (av) av.textContent = t('cmd.avail') + ': ' + data.available.join(', '); }
+  if (data.restart === true) html += '<div class="errbox">' + esc(t('cmd.restart')) + '</div>';
+  if (app.length) html += '<div class="okbox"><b>' + esc(t('cmd.applied')) + '</b>: ' + esc(app.join(', ')) + '</div>';
+  el.innerHTML = html;
+  if (data.settings && typeof data.settings === 'object') fillCmdForm(data.settings);
+}
+/* ---------- history ---------- */
+async function renderHistory() {
+  const tab = Views.getHist();
+  const rows = await DB.all(tab, 400);
+  const wrap = $('hist-table');
+  if (!rows.length) wrap.innerHTML = '<p class="hint">' + (tab === 'msgs' ? t('dev.none') : t('cmd.noreply')) + '</p>';
+  else wrap.innerHTML = '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>' + esc(t('f.utc')) + '</th><th>' + esc(t('cmd.device')) + '</th><th>topic</th><th>data</th></tr></thead><tbody>' +
+    rows.map(rw => '<tr><td class="nw">' + fdt(rw.ts) + '</td><td class="nw ltr">' + esc(rw.id || rw.src || '') + '</td><td class="nw ltr">' + esc(rw.topic || '') + '</td><td class="wrap ltr" title="' + esc(rw.text) + '">' + esc(String(rw.text).slice(0, 120)) + '</td></tr>').join('') + '</tbody></table></div>';
+  let est = '';
+  try { if (navigator.storage && navigator.storage.estimate) { const e = await navigator.storage.estimate(); est = (e.usage / 1048576).toFixed(1) + ' MB'; } } catch (x) {}
+  const info = $('hist-info'); if (info) info.textContent = (DB.has() ? 'IndexedDB' : 'in-memory') + (est ? ' · ' + est : '');
+}
+async function exportHist(kind) {
+  const tab = Views.getHist();
+  const rows = await DB.all(tab, 5000);
+  if (kind === 'json') download('rid-' + tab + '.json', JSON.stringify(rows, null, 2), 'application/json');
+  else {
+    const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+    download('rid-' + tab + '.csv', 'time,device,topic,data\n' + rows.map(rw => [fdt(rw.ts), rw.id, rw.topic, String(rw.text).replace(/\n/g, ' ')].map(q).join(',')).join('\n'), 'text/csv');
+  }
+}
+async function renderEst() {
+  let usage = null;
+  try { if (navigator.storage && navigator.storage.estimate) { const e = await navigator.storage.estimate(); usage = e.usage; } } catch (x) {}
+  const el = $('set-est');
+  if (el) el.textContent = (usage != null ? (usage / 1048576).toFixed(1) + ' MB · ' : '') + (DB.has() ? 'IndexedDB' : 'in-memory fallback') + ' · ' + DEVICES.size + ' device(s)';
+}
+Object.assign(Views, { renderDetail: renderDetail, renderRid: renderRid, renderHistory: renderHistory, renderCmdSelect: renderCmdSelect, updateInflight: updateInflight, cmdReply: cmdReply, renderEst: renderEst });
+/* ---------- QR / barcode camera ---------- */
+const Scan = (() => {
+  const ZXING_URL = 'https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js';
+  let stream = null, det = null, zx = null, tok = 0, running = false, lastHit = '';
+  function beep() { try { const ac = new (window.AudioContext || window.webkitAudioContext)(); const o = ac.createOscillator(); const g = ac.createGain(); o.frequency.value = 880; g.gain.value = 0.06; o.connect(g); g.connect(ac.destination); o.start(); setTimeout(() => { o.stop(); ac.close(); }, 120); } catch (e) {} }
+  function hit(value, fmt) {
+    if (!value || value === lastHit) return;
+    lastHit = value; beep();
+    $('scan-result').innerHTML = '<b class="ltr" style="word-break:break-all">' + esc(value) + '</b> <span class="mut">(' + esc(fmt || 'code') + ')</span>';
+    toast(value.slice(0, 60));
+  }
+  async function start() {
+    if (running) return;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { toast('Camera needs HTTPS.'); return; }
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } }); }
+    catch (e) { toast('Camera denied: ' + e.message); return; }
+    const v = $('scan-video'); v.srcObject = stream;
+    try { await v.play(); } catch (e) {}
+    running = true; $('scan-start').disabled = true; $('scan-stop').disabled = false;
+    if ('BarcodeDetector' in window) {
+      try { det = new window.BarcodeDetector({ formats: ['qr_code', 'ean_13', 'ean_8', 'code_128', 'code_39', 'upc_a', 'upc_e', 'itf', 'codabar', 'pdf417', 'aztec', 'data_matrix'] }); }
+      catch (e) { try { det = new window.BarcodeDetector(); } catch (x) { det = null; } }
+    }
+    if (det) loop(++tok);
+    else {
+      try {
+        await loadScript(ZXING_URL);
+        zx = new window.ZXing.BrowserMultiFormatReader();
+        zx.decodeFromVideoElementContinuously(v, res => { if (res && running) hit(res.getText(), 'barcode'); });
+      } catch (e) { toast('Scanner fallback failed to load (offline?).'); stop(); }
+    }
+  }
+  async function loop(tk) {
+    if (!running || tk !== tok) return;
+    const v = $('scan-video');
+    if (v && v.readyState >= 2) { try { const codes = await det.detect(v); if (codes && codes.length) hit(codes[0].rawValue, codes[0].format); } catch (e) {} }
+    setTimeout(() => requestAnimationFrame(() => loop(tk)), 180);
+  }
+  function stop() {
+    if (!running && !stream) { $('scan-start').disabled = false; $('scan-stop').disabled = true; return; }
+    running = false; tok++; det = null;
+    if (zx) { try { zx.reset(); } catch (e) {} zx = null; }
+    if (stream) { stream.getTracks().forEach(x => x.stop()); stream = null; }
+    const v = $('scan-video'); if (v) v.srcObject = null;
+    $('scan-start').disabled = false; $('scan-stop').disabled = true;
+  }
+  return { start: start, stop: stop, last: () => lastHit };
+})();
+
+/* ---------- embedded demo fleet (same topics/shapes as firmware, brief §10) ---------- */
+const Sim = (() => {
+  let timer = null, sensorsT = null, statusT = null, positionsT = null;
+  const BASE = [31.822077, 117.115362];
+  const FLEET = [
+    { id: 'mock-001-1', uas: '1581F5BMD2A0B0C0D0E6', status: 2, fix: true, bat: 14, vbat: 3452, csq: 24, queue: 0, dropped: 0, rad: 0.004, ph: 0, mag: true, alt: 34 },
+    { id: 'mock-001-2', uas: '1581F5BMD2A0B0C0D0E7', status: 2, fix: true, bat: 77, vbat: 3810, csq: 21, queue: 0, dropped: 0, rad: 0.007, ph: 2.3, mag: false, alt: 52 },
+    { id: 'mock-001-3', uas: '1581F5BMD2A0B0C0D0E8', status: 1, fix: true, bat: 55, vbat: 3660, csq: 25, queue: 0, dropped: 0, rad: 0, ph: 0, mag: false, alt: 12 },
+    { id: 'mock-001-nofix', uas: null, status: 0, fix: false, bat: 41, vbat: 3590, csq: 19, queue: 0, dropped: 0, rad: 0, ph: 0, mag: false, alt: 0 }
+  ];
+  FLEET.forEach(d => { d.settings = { uas_id: d.uas || '', id_type: 1, ua_type: 2, operator_id: '', status: d.status, status_source: 'motion', operator_location_type: 0, operator_lat: null, operator_lon: null, operator_alt_m: null, ble_interval_ms: 200, ble_adv_interval_ms: 100, rid_mqtt_interval_s: 1 }; d.board = 'euaa_flash_touch'; d.gnssRx = 15000; d.t0 = now(); });
+  const BOARDS = ['euaa', 'euaa_flash_touch', 'euab_lc79hal', 'euab_lc79hal_mag'];
+  function utcStr(ms) { const d = new Date(ms); const p = (x, l) => String(x).padStart(l || 2, '0'); return p(d.getUTCDate()) + p(d.getUTCMonth() + 1) + p(d.getUTCFullYear() % 100) + ' ' + p(d.getUTCHours()) + p(d.getUTCMinutes()) + p(d.getUTCSeconds()) + '.' + p(d.getUTCMilliseconds(), 3); }
+  const w16 = (m, i, v) => { m[i] = v & 0xFF; m[i + 1] = (v >> 8) & 0xFF; };
+  const w32 = (m, i, v) => { m[i] = v & 0xFF; m[i + 1] = (v >> 8) & 0xFF; m[i + 2] = (v >> 16) & 0xFF; m[i + 3] = (v >> 24) & 0xFF; };
+  function encBasic(idType, uaType, uasId) { const m = new Uint8Array(25); m[0] = 0x02; m[1] = ((idType & 0xF) << 4) | (uaType & 0xF); const s = String(uasId).slice(0, 20); for (let i = 0; i < s.length; i++) m[2 + i] = s.charCodeAt(i); return m; }
+  function encLoc(status, dir, spdH, spdV, lat, lon, altBaro, altGeo, height) {
+    const m = new Uint8Array(25); m[0] = 0x12;
+    const ew = dir >= 180;
+    m[1] = ((status & 0xF) << 4) | (ew ? 2 : 0);
+    m[2] = Math.round(ew ? dir - 180 : dir) & 0xFF;
+    m[3] = Math.min(255, Math.round(spdH > 63.75 ? (spdH - 63.75) / 0.75 : spdH / 0.25));
+    m[4] = Math.max(-128, Math.min(127, Math.round(spdV * 2))) & 0xFF;
+    w32(m, 5, Math.round(lat * 1e7)); w32(m, 9, Math.round(lon * 1e7));
+    const sc = a => a == null ? 0xFFFF : Math.max(0, Math.min(65534, Math.round((a + 1000) * 2)));
+    w16(m, 13, sc(altBaro)); w16(m, 15, sc(altGeo)); w16(m, 17, sc(height));
+    m[19] = 0xAA; m[20] = 0x33;
+    w16(m, 21, Math.min(35999, Math.floor((now() % 3600000) / 100)));
+    m[23] = 0x0A;
+    return m;
+  }
+  function encSys(opLoc, opLat, opLon) {
+    const m = new Uint8Array(25); m[0] = 0x42; m[1] = opLoc & 0x3;
+    w32(m, 2, Math.round(opLat * 1e7)); w32(m, 6, Math.round(opLon * 1e7));
+    w16(m, 10, 1); m[12] = 0; w16(m, 13, 0xFFFF); w16(m, 15, 0xFFFF); m[17] = 0; w16(m, 18, 0xFFFF);
+    w32(m, 20, Math.max(0, Math.floor((now() - 1546300800000) / 1000)));
+    return m;
+  }
+  function encOp(opId) { const m = new Uint8Array(25); m[0] = 0x52; m[1] = 0; const s = String(opId).slice(0, 20); for (let i = 0; i < s.length; i++) m[2 + i] = s.charCodeAt(i); return m; }
+  function packHex(msgs) { return 'F219' + msgs.length.toString(16).padStart(2, '0') + msgs.map(hexOf).join(''); }
+  function pos(d, ms) {
+    if (!d.fix) return null;
+    if (d.rad === 0) return { lat: BASE[0], lon: BASE[1], spd: 0, dir: 0 };
+    const ang = ms / 40000 + d.ph;
+    return { lat: BASE[0] + d.rad * Math.sin(ang), lon: BASE[1] + d.rad * 1.4 * Math.cos(ang), spd: +(5 + 2 * Math.sin(ms / 9000 + d.ph)).toFixed(1), dir: +((((ms / 40000) * 180 / Math.PI + 90) % 360)).toFixed(1) };
+  }
+  function broadcast(d) {
+    if (!d.fix) return;
+    const ms = now();
+    const p = pos(d, ms);
+    const olt = d.settings.operator_location_type;
+    const opPos = olt === 1 ? p : (olt === 2 && d.settings.operator_lat != null ? { lat: d.settings.operator_lat, lon: d.settings.operator_lon } : { lat: BASE[0], lon: BASE[1] });
+    const msgs = [encBasic(d.settings.id_type, d.settings.ua_type, d.uas), encLoc(d.status, p.dir, p.spd, 0.4, p.lat, p.lon, d.alt - 4, d.alt, d.alt - 30), encSys(olt, opPos.lat, opPos.lon)];
+    if (d.settings.operator_id) msgs.push(encOp(d.settings.operator_id));
+    const payload = { id: d.id, uas_id: d.uas, status: d.status, utc: utcStr(ms), lat: +p.lat.toFixed(6), lon: +p.lon.toFixed(6), alt_geo_m: d.alt, speed_mps: p.spd, course_deg: p.dir, sats: 9 + Math.floor(Math.random() * 3), pack: packHex(msgs) };
+    if (d.mag) { payload.heading_deg = +(p.dir + 1.5).toFixed(1); payload.mag_ut = [20.1, -1.5, -40.2]; }
+    payload.activity_g = +(0.008 + Math.abs(Math.sin(ms / 7000)) * 0.05).toFixed(4);
+    Route.onMessage('rid/' + d.id + '/broadcast', JSON.stringify(payload), 'demo');
+  }
+  function sensors(d) {
+    const ms = now();
+    const payload = { id: d.id, accel_g: [+(0.006 * Math.sin(ms / 3000)).toFixed(4), -0.038, +(1.064 + 0.01 * Math.sin(ms / 2100)).toFixed(4)], mag_ut: d.mag ? [20.1, -1.5, -40.2] : null, magnitude_g: 1.065, field_ut: d.mag ? 45.1 : null, pitch_deg: -0.3, roll_deg: -2.0, heading_deg: d.mag ? 47.2 : null, activity_g: +(0.0043 + Math.abs(Math.sin(ms / 7000)) * 0.04).toFixed(4), disturbed: false };
+    Route.onMessage('telemetry/' + d.id + '/sensors', JSON.stringify(payload), 'demo');
+  }
+  function status(d) {
+    if (d.id === 'mock-001-1') { d.bat = Math.max(8, d.bat - 1); d.queue += 2; d.dropped += 1; }
+    d.gnssRx += 140 + Math.floor(Math.random() * 60);
+    const payload = { id: d.id, board: d.board, fw: '1.0.0', uptime_s: Math.floor((now() - d.t0) / 1000), vbat_mv: d.vbat, vbat_pct: d.bat, csq: d.csq, online: true, fix: d.fix, sats: d.fix ? 11 : 0, hdop: d.fix ? 1.0 : null, gnss_rx: d.gnssRx, queue: d.queue, power_save: false, radio: true, history: { dir: '/usr/histdata', records: 1200 + (d.gnssRx % 97), dropped: d.dropped } };
+    Route.onMessage('telemetry/' + d.id + '/status', JSON.stringify(payload), 'demo');
+  }
+  function position(d) {
+    if (!d.fix) return;
+    const p = pos(d, now());
+    if (!p) return;
+    const moved = d.lastPub ? havM(d.lastPub[0], d.lastPub[1], p.lat, p.lon) : 1e9;
+    if (moved < 20 && now() - (d.lastPubT || 0) < 600000) return;
+    const payload = { id: d.id, utc: utcStr(now()), lat: +p.lat.toFixed(6), lon: +p.lon.toFixed(6), alt_m: +(d.alt - 22).toFixed(1), speed_kmh: +((p.spd || 0) * 3.6).toFixed(1), course_deg: p.dir, sats: 11, hdop: 1.0, fixq: 1, csq: d.csq };
+    d.lastPub = [p.lat, p.lon]; d.lastPubT = now();
+    Route.onMessage('tracker/' + d.id + '/position', JSON.stringify(payload), 'demo');
+  }
+  function havM(a, b, c, e) { const r = Math.PI / 180, dLa = (c - a) * r, dLo = (e - b) * r, x = Math.sin(dLa / 2) ** 2 + Math.cos(a * r) * Math.cos(c * r) * Math.sin(dLo / 2) ** 2; return 2 * 6371000 * Math.asin(Math.sqrt(x)); }
+  function start() {
+    if (timer) return;
+    FLEET.forEach(d => Route.onMessage('rid/' + d.id + '/ack', JSON.stringify({ id: d.id, event: 'online', settings: { ...d.settings } }), 'demo'));
+    status(FLEET[0]); status(FLEET[3]);
+    FLEET.forEach(position);
+    timer = setInterval(() => FLEET.forEach(broadcast), 1000);
+    sensorsT = setInterval(() => FLEET.forEach(sensors), 5000);
+    statusT = setInterval(() => FLEET.forEach(status), 30000);
+    positionsT = setInterval(() => FLEET.forEach(position), 30000);
+    toast(t('toast.demo.on'));
+  }
+  function stop() { clearInterval(timer); clearInterval(sensorsT); clearInterval(statusT); clearInterval(positionsT); timer = sensorsT = statusT = positionsT = null; toast(t('toast.demo.off')); }
+  function validate(d, s) {
+    const applied = [], errors = [];
+    const rules = [
+      ['uas_id', v => typeof v === 'string' && v.length <= 20, 'uas_id must be a string of at most 20 characters'],
+      ['id_type', v => Number.isInteger(v) && v >= 0 && v <= 15, 'id_type must be between 0 and 15'],
+      ['ua_type', v => Number.isInteger(v) && v >= 0 && v <= 15, 'ua_type must be between 0 and 15'],
+      ['operator_id', v => typeof v === 'string' && v.length <= 20, 'operator_id must be a string of at most 20 characters'],
+      ['status', v => Number.isInteger(v) && v >= 0 && v <= 4, 'status must be between 0 and 4'],
+      ['status_source', v => v === 'fixed' || v === 'motion', 'status_source must be "fixed" or "motion"'],
+      ['operator_location_type', v => Number.isInteger(v) && v >= 0 && v <= 2, 'operator_location_type must be between 0 and 2'],
+      ['operator_lat', v => v === null || (typeof v === 'number' && v >= -90 && v <= 90), 'operator_lat must be between -90 and 90 or null'],
+      ['operator_lon', v => v === null || (typeof v === 'number' && v >= -180 && v <= 180), 'operator_lon must be between -180 and 180 or null'],
+      ['operator_alt_m', v => v === null || (typeof v === 'number' && v >= -1000 && v <= 31767), 'operator_alt_m must be between -1000 and 31767 or null'],
+      ['ble_interval_ms', v => Number.isInteger(v) && v >= 100 && v <= 2000, 'ble_interval_ms must be between 100 and 2000'],
+      ['ble_adv_interval_ms', v => Number.isInteger(v) && v >= 20 && v <= 1000, 'ble_adv_interval_ms must be between 20 and 1000'],
+      ['rid_mqtt_interval_s', v => Number.isInteger(v) && v >= 1 && v <= 600, 'rid_mqtt_interval_s must be between 1 and 600']
+    ];
+    rules.forEach(rl => {
+      if (s[rl[0]] === undefined) return;
+      if (rl[1](s[rl[0]])) { d.settings[rl[0]] = s[rl[0]]; applied.push(rl[0]); }
+      else errors.push(rl[2]);
+    });
+    const known = {};
+    rules.forEach(rl => { known[rl[0]] = true; });
+    Object.keys(s).forEach(k => { if (!(k in known)) errors.push('unknown setting: ' + k); });
+    return { applied: applied, errors: errors };
+  }
+  function ackCommand(id, obj) {
+    const d = FLEET.find(x => x.id === id);
+    if (!d) return;
+    let reply;
+    if (obj && obj.cmd === 'get') reply = { ok: true, applied: [], errors: [], settings: { ...d.settings } };
+    else if (obj && obj.cmd === 'set' && obj.settings && typeof obj.settings === 'object') { const res = validate(d, obj.settings); if (res.applied.indexOf('uas_id') >= 0) d.uas = d.settings.uas_id || null; reply = { ok: res.errors.length === 0, applied: res.applied, errors: res.errors, settings: { ...d.settings } }; }
+    else if (obj && obj.cmd === 'clear') { const def = { uas_id: d.uas || '', id_type: 1, ua_type: 2, operator_id: '', status: d.status, status_source: 'motion', operator_location_type: 0, operator_lat: null, operator_lon: null, operator_alt_m: null, ble_interval_ms: 200, ble_adv_interval_ms: 100, rid_mqtt_interval_s: 1 }; d.settings = { ...def }; d.uas = d.settings.uas_id || null; reply = { ok: true, applied: Object.keys(def), errors: [], settings: { ...def } }; }
+    else if (obj && obj.cmd === 'board' && typeof obj.board !== 'string') reply = { ok: true, applied: [], errors: [], board: d.board, available: BOARDS, settings: { ...d.settings } };
+    else if (obj && obj.cmd === 'board' && typeof obj.board === 'string') {
+      if (BOARDS.indexOf(obj.board) < 0) reply = { ok: false, applied: [], errors: ['unknown board: ' + obj.board + ' (have ' + BOARDS.join(', ') + ')'], board: d.board };
+      else {
+        reply = { ok: true, applied: ['board'], errors: [], board: obj.board, available: BOARDS, restart: true, settings: { ...d.settings } };
+        setTimeout(() => { d.board = obj.board; d.t0 = now(); Route.onMessage('rid/' + d.id + '/ack', JSON.stringify({ id: d.id, event: 'online', settings: { ...d.settings } }), 'demo'); status(d); }, 1200);
+      }
+    }
+    else reply = { ok: false, applied: [], errors: ['unknown command'], settings: { ...d.settings } };
+    setTimeout(() => Route.onMessage('rid/' + id + '/ack', JSON.stringify(reply), 'demo'), 300);
+  }
+  return { start: start, stop: stop, ready: () => !!timer, ackCommand: ackCommand };
+})();
+
+/* ---------- config inputs, session, wiring ---------- */
+const BIND = [['set-mqtturl', 'mqttUrl'], ['set-mqttuser', 'mqttUser'], ['set-mqttpass', 'mqttPass'], ['set-site', 'site'], ['set-user', 'user'], ['set-pass', 'pass']];
+function bindCfgInputs() {
+  BIND.forEach(pr => { const el = $(pr[0]); if (!el) return; el.value = S.cfg[pr[1]] == null ? '' : String(S.cfg[pr[1]]); el.addEventListener('input', () => { S.cfg[pr[1]] = el.value; saveCfg(); }); });
+  const lang = $('set-lang');
+  lang.value = S.cfg.lang === 'fa' ? 'fa' : 'en';
+  lang.addEventListener('change', () => { S.cfg.lang = lang.value; saveCfg(); applyI18n(); buildStaticOptions(); });
+  const tls = $('set-tls');
+  tls.checked = S.cfg.tls !== false;
+  tls.addEventListener('change', () => { S.cfg.tls = tls.checked; saveCfg(); });
+  const demo = $('set-demo');
+  demo.checked = S.cfg.demo === true;
+  demo.addEventListener('change', () => { S.cfg.demo = demo.checked; saveCfg(); if (demo.checked) Sim.start(); else Sim.stop(); });
+  const save = $('set-save');
+  save.checked = !!S.cfg.save;
+  save.addEventListener('change', () => { S.cfg.save = save.checked; if (save.checked) S.cfg.pass = $('set-pass').value; saveCfg(); if (save.checked) toast('Credentials will be stored on this device.'); });
+}
+function renderSession() {
+  const s = S.session;
+  const line = s.user ? (S.cfg.lang === 'fa' ? 'ورود با ' : 'Signed in as ') + s.user : (S.cfg.lang === 'fa' ? 'وارد نشده‌اید.' : 'Not signed in.');
+  const el = $('session-info'); if (el) el.textContent = line;
+}
+async function loginSite() {
+  const url = (S.cfg.site || '').trim();
+  if (!url) { toast(S.cfg.lang === 'fa' ? 'نشانی ورود را وارد کنید.' : 'Enter the login URL first.'); return; }
+  try {
+    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: S.cfg.user, password: $('set-pass').value }) });
+    if (!res.ok) { toast('HTTP ' + res.status); return; }
+    let data = null; try { data = await res.json(); } catch (e) {}
+    S.session = { user: S.cfg.user || 'user', token: data && data.token ? data.token : null };
+    renderSession();
+  } catch (e) { toast((e.message || 'network/CORS error') + ' — ' + (S.cfg.lang === 'fa' ? 'یا حالت نمایشی را اجرا کنید.' : 'or run the demo fleet instead.')); }
+}
+function logoutSite() { S.session = { user: null, token: null }; renderSession(); }
+function wireUI() {
+  document.querySelectorAll('#tabs button').forEach(b => b.addEventListener('click', () => Views.show(b.dataset.nav)));
+  on('chip-alerts', 'click', () => Views.show('devices'));
+  on('btn-settings', 'click', () => Views.show('settings'));
+  on('det-back', 'click', () => Views.show('devices'));
+  on('dev-filter', 'change', () => Views.renderDevices());
+  on('dev-sort', 'change', () => Views.renderDevices());
+  on('btn-fitall', 'click', () => MapMod.fitAll());
+  on('btn-cleart', 'click', () => MapMod.clearTracks());
+  on('rid-start', 'click', () => BLE.start());
+  on('rid-stop', 'click', () => BLE.stop());
+  on('cmd-dev', 'change', () => { const r = DEVICES.get($('cmd-dev').value); if (r && r.settings) fillCmdForm(r.settings); else cmdReply(null, ''); updateInflight(); });
+  on('cmd-get', 'click', () => { const id = $('cmd-dev').value; if (id) sendCommand(id, { cmd: 'get' }); });
+  on('cmd-set', 'click', () => {
+    const id = $('cmd-dev').value; if (!id) return;
+    const res = collectCmdForm();
+    if (res.errors.length) return cmdReply(null, res.errors.join(' · '));
+    const r = DEVICES.get(id);
+    const s0 = (r && r.settings) || {};
+    const ident = ['uas_id', 'id_type', 'operator_id'].some(k => res.settings[k] !== s0[k]);
+    if (ident && !confirm(t('cmd.warnsend'))) return;
+    sendCommand(id, { cmd: 'set', settings: res.settings });
+  });
+  on('cmd-clear', 'click', () => { if (!confirm(t('cmd.confirmclear'))) return; const id = $('cmd-dev').value; if (id) sendCommand(id, { cmd: 'clear' }); });
+  on('cmd-board-query', 'click', () => { const id = $('cmd-dev').value; if (id) sendCommand(id, { cmd: 'board' }); });
+  on('cmd-board-send', 'click', () => {
+    const id = $('cmd-dev').value; if (!id) return;
+    const b = $('cmd-board-name').value.trim();
+    if (!b) return cmdReply(null, t('cmd.boardph'));
+    sendCommand(id, { cmd: 'board', board: b });
+  });
+  document.querySelectorAll('#hist-tabs button').forEach(b => b.addEventListener('click', () => { Views.setHist(b.dataset.h); document.querySelectorAll('#hist-tabs button').forEach(x => x.classList.toggle('on', x === b)); renderHistory(); }));
+  on('hist-export-json', 'click', () => exportHist('json'));
+  on('hist-export-csv', 'click', () => exportHist('csv'));
+  on('hist-clear', 'click', async () => { await DB.clear(Views.getHist()); renderHistory(); });
+  on('set-mqtt-connect', 'click', () => Mqtt.connect());
+  on('set-mqtt-disconnect', 'click', () => Mqtt.disconnect());
+  on('set-persist', 'click', () => { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().then(ok => toast(ok ? t('toast.persisted') : t('toast.denied'))); });
+  on('set-clearall', 'click', async () => { await DB.clear('msgs'); await DB.clear('cmds'); renderEst(); });
+  on('set-login', 'click', loginSite);
+  on('set-logout', 'click', logoutSite);
+  on('scan-start', 'click', () => Scan.start());
+  on('scan-stop', 'click', () => Scan.stop());
+  on('scan-copy', 'click', () => { const v = Scan.last(); if (!v) return toast(t('scan.none')); if (navigator.clipboard) navigator.clipboard.writeText(v).then(() => toast(t('toast.copied'))); });
+  on('scan-cmds', 'click', () => { const v = Scan.last(); if (!v) return toast(t('scan.none')); $('f-uas-id').value = v.slice(0, 20); Views.show('commands'); });
+}
+(async function init() {
+  loadCfg();
+  DB.open();
+  bindCfgInputs();
+  buildStaticOptions();
+  BLE.init();
+  wireUI();
+  applyI18n();
+  renderSession();
+  if (S.cfg.demo === true) Sim.start();
+  // staleness/alerts must surface even when every feed goes quiet
+  setInterval(() => { if (DEVICES.size || BLE.BEACONS.size) Views.renderAll(); }, 2000);
+  if (!S.cfg.mqttUrl && location.protocol.indexOf('http') === 0 && String(location.port) === '8084') { S.cfg.mqttUrl = 'ws://' + location.host + '/mqtt'; saveCfg(); const el = $('set-mqtturl'); if (el) el.value = S.cfg.mqttUrl; }
+  if (navigator.storage && navigator.storage.persist) { try { navigator.storage.persist(); } catch (e) {} }
+})();
+</script>
+
+
+</body>
+</html>

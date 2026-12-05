@@ -1,0 +1,799 @@
+<!doctype html>
+<!--
+  Tracker Companion — a single-file PWA for a GPS tracker device.
+  No build step. Libraries (Leaflet, MQTT.js, ZXing) load from jsDelivr CDN.
+
+  DEPLOY: put this file on any HTTPS host (your website, GitHub Pages, Netlify...).
+  - Android Chrome shows "Install app"; iOS: Safari → Share → Add to Home Screen.
+  - Drop the provided sw.js next to it for offline caching (optional).
+  - Camera / geolocation / BLE / WSS all require HTTPS.
+
+  KNOWN PLATFORM LIMITS (see in-app Settings → Compatibility):
+  - BLE: works on Android/desktop Chromium browsers. iOS Safari has NO Web
+    Bluetooth (and all iOS browsers use WebKit) → on iOS you need a thin
+    native wrapper (e.g. Capacitor + @capacitor-community/bluetooth-le).
+  - MQTT: browsers cannot open raw TCP (1883/8883). Your broker must expose
+    WebSockets with TLS (wss://host:8084/mqtt for EMQX, :8081 for Mosquitto).
+  - Background: the app (and its MQTT connection) pauses when hidden. Use Web
+    Push from your server for notifications (iOS 16.4+ only, installed app).
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0f14">
+<meta name="description" content="PWA companion app for a tracker device: MQTT telemetry, live map, BLE link, barcode scanning, local history.">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Tracker">
+<title>Tracker Companion</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
+<style>
+:root{--bg:#0b0f14;--panel:#131a24;--panel2:#1a2432;--line:#243146;--text:#e9eef6;--mut:#8ba0b6;--acc:#4da3ff;--ok:#31d07e;--warn:#f5b83d;--bad:#ff6161;--r:14px}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{background:#070a0f;color:var(--text);font-family:system-ui,-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.45;-webkit-text-size-adjust:100%}
+#app{max-width:560px;margin:0 auto;min-height:100dvh;display:flex;flex-direction:column;background:var(--bg);border-left:1px solid var(--line);border-right:1px solid var(--line)}
+header{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:6px;padding:10px;padding-top:max(10px,env(safe-area-inset-top));background:rgba(11,15,20,.93);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+header h1{font-size:clamp(.9rem,2.6vw,1.15rem);margin:0 auto 0 0;font-weight:650;letter-spacing:.2px;white-space:nowrap;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.chip{display:inline-flex;align-items:center;gap:4px;font-size:10.5px;color:var(--mut);background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:3px 7px;flex:none}
+.dot{width:9px;height:9px;border-radius:50%;background:#5b6b7d;display:inline-block;flex:none}
+.dot.ok{background:var(--ok);box-shadow:0 0 6px var(--ok)}
+.dot.warn{background:var(--warn)}
+.dot.off{background:#5b6b7d}
+.iconbtn{background:var(--panel);border:1px solid var(--line);color:var(--text);border-radius:10px;padding:5px;cursor:pointer;width:30px;height:30px;display:inline-flex;align-items:center;justify-content:center;flex:none}
+.iconbtn svg{width:17px;height:17px}
+.iconbtn:hover{border-color:var(--acc)}
+main{flex:1;padding:12px 12px 16px}
+.view{display:none}
+.view.active{display:block;animation:fade .18s ease}
+@keyframes fade{from{opacity:.4}to{opacity:1}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:12px 14px;margin:0 0 12px}
+.card h3{margin:0 0 10px;font-size:12.5px;text-transform:uppercase;letter-spacing:.08em;color:var(--mut);font-weight:700}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.scard{display:flex;gap:9px;align-items:flex-start;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px}
+.scard b{display:block;font-size:13px}
+.scard span{font-size:11.5px;color:var(--mut);word-break:break-word}
+.scard .dot{margin-top:5px}
+label.f{display:block;margin:0 0 8px}
+label.f>span{display:block;font-size:11.5px;color:var(--mut);margin-bottom:4px}
+input,select{width:100%;background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:10px;padding:9px 10px;font-size:14px;outline:none;font-family:inherit}
+input:focus,select:focus{border-color:var(--acc)}
+input[type=checkbox]{width:auto;accent-color:var(--acc)}
+.btn{background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:10px;padding:9px 13px;font-size:13.5px;cursor:pointer;font-weight:600;font-family:inherit}
+.btn:hover{border-color:var(--acc)}
+.btn.primary{background:var(--acc);border-color:var(--acc);color:#06121f}
+.btn.primary:disabled{opacity:.5;cursor:default}
+.btn.danger{background:transparent;border-color:#5a2b2b;color:var(--bad)}
+.btn.mini{padding:6px 10px;font-size:12px;border-radius:8px}
+.btn.mini.danger{border-color:#5a2b2b}
+.btn.on{border-color:var(--acc);color:var(--acc)}
+.btn:disabled{opacity:.5;cursor:default}
+.hint{color:var(--mut);font-size:12.5px;margin:6px 0;word-break:break-word}
+.log{background:#0a0e13;border:1px solid var(--line);border-radius:10px;padding:8px 10px;font:11.5px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;max-height:220px;overflow:auto;white-space:pre-wrap;word-break:break-all;color:#b9c6d6;min-height:64px}
+.kv{display:flex;flex-direction:column;gap:4px}
+.kv-row{display:flex;justify-content:space-between;gap:10px;border-bottom:1px dashed #1e2a3a;padding:3px 0;font-size:13px}
+.kv-row span{color:var(--mut);flex:none}
+.kv-row b{font-weight:600;word-break:break-all;text-align:right}
+#map{height:clamp(320px,56vh,560px);border-radius:var(--r);border:1px solid var(--line);background:#0d1420;z-index:0}
+.mapbar{display:flex;gap:8px;margin:10px 0}
+#map-info{font-size:12.5px;color:var(--mut)}
+.pulse-wrap{background:none;border:none}
+.pulse{position:relative;width:18px;height:18px}
+.pulse i{position:absolute;inset:3px;background:var(--acc);border-radius:50%;box-shadow:0 0 0 2px rgba(77,163,255,.35)}
+.pulse::after{content:'';position:absolute;inset:0;border-radius:50%;background:rgba(77,163,255,.4);animation:pul 1.6s ease-out infinite}
+@keyframes pul{from{transform:scale(.5);opacity:.9}to{transform:scale(2.4);opacity:0}}
+.scanbox{position:relative;background:#000;border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
+#scan-video{display:block;width:100%;height:min(46vh,360px);object-fit:cover}
+.scanframe{position:absolute;left:8%;right:8%;top:16%;bottom:16%;border:2px solid rgba(77,163,255,.85);border-radius:12px;pointer-events:none;box-shadow:0 0 0 2000px rgba(0,0,0,.25)}
+.tbl-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:10px}
+table.tbl{border-collapse:collapse;width:100%;font-size:12.5px;min-width:520px}
+.tbl th{background:var(--panel2);color:var(--mut);text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.06em}
+.tbl th,.tbl td{padding:7px 9px;border-bottom:1px solid #1c2839;vertical-align:top}
+.tbl td.nw{white-space:nowrap}
+.tbl td.wrap{word-break:break-all;max-width:340px}
+.mut{color:var(--mut)}
+.tabs{display:flex;gap:8px;flex-wrap:wrap}
+.tabs .btn{background:var(--panel2)}
+.tabs .btn.on{color:var(--text);border-color:var(--acc);background:#14293f}
+nav#tabs{display:flex;border-top:1px solid var(--line);background:rgba(11,15,20,.95);backdrop-filter:blur(8px);padding:6px 6px max(6px,env(safe-area-inset-bottom));position:sticky;bottom:0;z-index:20}
+nav#tabs button{flex:1;background:none;border:none;color:var(--mut);display:flex;flex-direction:column;align-items:center;gap:3px;padding:7px 2px;font-size:10.5px;cursor:pointer;border-radius:10px;font-family:inherit}
+nav#tabs button svg{width:21px;height:21px}
+nav#tabs button.on{color:var(--acc)}
+#toast{position:fixed;left:50%;transform:translateX(-50%) translateY(20px);bottom:calc(78px + env(safe-area-inset-bottom));max-width:min(92vw,480px);background:#1d2a3a;border:1px solid var(--line);color:var(--text);padding:10px 14px;border-radius:12px;font-size:13px;opacity:0;pointer-events:none;transition:.25s;z-index:99;box-shadow:0 8px 24px rgba(0,0,0,.4)}
+#toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+table.compat{width:100%;border-collapse:collapse;font-size:12.5px;min-width:440px}
+.compat th,.compat td{border-bottom:1px solid #1c2839;padding:7px 6px;text-align:left;vertical-align:top}
+.compat th{color:var(--mut);font-size:11px;text-transform:uppercase}
+.banner{background:#3a2b12;border:1px solid #6b5420;color:#ffd98a;border-radius:10px;padding:10px 12px;font-size:12.5px;margin:0 0 12px}
+.banner.bad{background:#3a1616;border-color:#6b2020;color:#ffb3b3}
+code{background:var(--panel2);border-radius:6px;padding:1px 5px;font-size:12px}
+@media(min-width:700px){main{padding:16px}}
+</style>
+</head>
+<body>
+<div id="app">
+<header>
+  <h1>Tracker Companion</h1>
+  <span class="chip"><i id="dot-mqtt" class="dot off"></i>MQTT</span>
+  <span class="chip"><i id="dot-ble" class="dot off"></i>BLE</span>
+  <span class="chip"><i id="dot-sim" class="dot off"></i>SIM</span>
+  <button class="iconbtn" id="btn-install" style="display:none" title="Install app" aria-label="Install app"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v10m0 0 4-4m-4 4-4-4M5 19h14"/></svg></button>
+  <button class="iconbtn" id="btn-settings" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/></svg></button>
+</header>
+<main>
+
+<div class="view active" id="view-home">
+  <div class="banner bad" id="ios-hint" style="display:none">On iOS, <b>Web Bluetooth is not available in any browser</b> — the Tracker tab will not be able to connect from this web app. Map, MQTT, camera, history and login all work. See Settings → Compatibility for workarounds.</div>
+  <div class="card">
+    <h3>Account</h3>
+    <p id="session-info" class="hint" style="margin-top:0">Not signed in.</p>
+    <div class="row"><button class="btn mini" id="btn-home-settings">Sign in / settings</button></div>
+  </div>
+  <div class="card"><h3>Connections</h3>
+    <div class="grid2">
+      <div class="scard"><i id="cd-mqtt" class="dot off"></i><div><b>MQTT</b><span id="sub-mqtt">not connected</span></div></div>
+      <div class="scard"><i id="cd-ble" class="dot off"></i><div><b>Bluetooth</b><span id="sub-ble">not connected</span></div></div>
+      <div class="scard"><i id="cd-sim" class="dot off"></i><div><b>Simulator</b><span id="sub-sim">off</span></div></div>
+      <div class="scard"><i id="cd-gps" class="dot off"></i><div><b>This device GPS</b><span id="sub-gps">—</span></div></div>
+    </div>
+  </div>
+  <div class="card"><h3>Latest telemetry</h3>
+    <div id="last-msg"><p class="hint" style="margin-top:0">No messages yet — connect MQTT or start the simulator in Settings.</p></div>
+    <p id="last-meta" class="hint"></p>
+  </div>
+  <div class="card"><h3>Quick actions</h3>
+    <div class="row">
+      <button class="btn" id="qa-status">Ask tracker for status</button>
+      <button class="btn" id="qa-gps">Push this phone's GPS fix</button>
+    </div>
+    <p class="hint">“Ask tracker for status” publishes <code>{"cmd":"status"}</code> to your command topic; if the simulator is running it answers with an ack.</p>
+  </div>
+</div>
+
+<div class="view" id="view-map">
+  <div id="map" aria-label="Device map"></div>
+  <div class="mapbar">
+    <button class="btn mini on" id="btn-follow">Follow: on</button>
+    <button class="btn mini" id="btn-locate">My location</button>
+    <button class="btn mini" id="btn-trailclear">Clear trail</button>
+  </div>
+  <p id="map-info" class="hint">No fix yet.</p>
+</div>
+
+<div class="view" id="view-tracker">
+  <div class="banner" id="ble-banner" style="display:none">This browser has no Web Bluetooth. BLE works in Chrome / Edge on Android and desktop. On iOS every browser is WebKit-based and none support it — for iOS you need a thin native wrapper (e.g. Capacitor) around this same file.</div>
+  <div class="card"><h3>BLE link</h3>
+    <div class="grid2">
+      <label class="f"><span>Service UUID</span><input id="ble-svc" spellcheck="false"></label>
+      <label class="f"><span>Notify characteristic (device → app)</span><input id="ble-notify" spellcheck="false"></label>
+    </div>
+    <label class="f"><span>Write characteristic (app → device)</span><input id="ble-write" spellcheck="false"></label>
+    <p class="hint">Defaults are Nordic UART (NUS) UUIDs, used by many tracker firmwares. Change them to match your device (16-bit forms like <code>ffe0</code> also work).</p>
+    <div class="row"><button class="btn primary" id="ble-connect">Choose device &amp; connect</button><button class="btn danger" id="ble-disconnect" style="display:none">Disconnect</button></div>
+    <p class="hint" id="ble-device">Not connected.</p>
+    <div id="ble-log" class="log"></div>
+  </div>
+  <div class="card"><h3>Send to device</h3>
+    <div class="row">
+      <select id="ble-mode" style="width:auto"><option value="text">Text</option><option value="hex">Hex</option></select>
+      <input id="ble-cmd" placeholder="e.g. status" style="flex:1;min-width:140px" spellcheck="false">
+      <button class="btn primary" id="ble-send">Send</button>
+    </div>
+    <label class="f" style="margin-top:8px"><input type="checkbox" id="ble-nl" checked> append newline (\n) in text mode</label>
+    <div class="row tabs" style="margin-top:6px">
+      <button class="btn mini qc" data-c="status">status</button>
+      <button class="btn mini qc" data-c="ping">ping</button>
+      <button class="btn mini qc" data-c="locate">locate</button>
+    </div>
+  </div>
+  <div class="card"><h3>MQTT command console</h3>
+    <div class="row">
+      <input id="cmd-payload" placeholder='{"cmd":"status"}' style="flex:1;min-width:160px" spellcheck="false">
+      <button class="btn primary" id="cmd-publish">Publish</button>
+    </div>
+    <p class="hint">Goes to the command topic from Settings (currently <code id="cmd-topic-hint">…</code>). Connect to the broker there first.</p>
+  </div>
+</div>
+
+<div class="view" id="view-scan">
+  <div class="scanbox">
+    <video id="scan-video" playsinline muted autoplay></video>
+    <div class="scanframe"></div>
+  </div>
+  <div class="row" style="margin:10px 0">
+    <button class="btn primary" id="scan-start">Start camera</button>
+    <button class="btn danger" id="scan-stop" disabled>Stop</button>
+  </div>
+  <div class="card"><h3>Last scan</h3>
+    <p id="scan-result" class="hint" style="margin-top:0">Nothing scanned yet.</p>
+    <div class="row">
+      <button class="btn mini" id="scan-copy">Copy</button>
+      <button class="btn mini" id="scan-ble">Send via BLE</button>
+      <button class="btn mini" id="scan-mqtt">Publish via MQTT</button>
+    </div>
+    <p id="scan-note" class="hint">Reads QR, EAN/UPC, Code 128/39, ITF, PDF417, Aztec, DataMatrix — natively on Android (BarcodeDetector), via a JS fallback elsewhere. Camera needs HTTPS.</p>
+  </div>
+</div>
+
+<div class="view" id="view-history">
+  <div class="row tabs" style="margin-bottom:10px" id="hist-tabs">
+    <button class="btn mini on" data-h="telemetry">Telemetry</button>
+    <button class="btn mini" data-h="positions">Positions</button>
+    <button class="btn mini" data-h="commands">Commands</button>
+  </div>
+  <div id="hist-table"></div>
+  <div class="row" style="margin-top:10px">
+    <button class="btn mini" id="hist-export-json">Export JSON</button>
+    <button class="btn mini" id="hist-export-csv">Export CSV</button>
+    <button class="btn mini danger" id="hist-clear">Clear this log</button>
+  </div>
+  <p class="hint" id="hist-info"></p>
+</div>
+
+<div class="view" id="view-settings">
+  <div class="card"><h3>Account — sign in to your website</h3>
+    <label class="f"><span>Login endpoint (full URL)</span><input id="set-site" placeholder="https://your-site.example/api/login" spellcheck="false" inputmode="url"></label>
+    <div class="grid2">
+      <label class="f"><span>Username</span><input id="set-user" autocomplete="username" autocapitalize="none"></label>
+      <label class="f"><span>Password</span><input id="set-pass" type="password" autocomplete="current-password"></label>
+    </div>
+    <label class="f"><input type="checkbox" id="set-save"> save credentials on this device</label>
+    <div class="row"><button class="btn primary" id="set-login">Sign in</button><button class="btn" id="set-demo">Continue in demo mode</button><button class="btn danger" id="set-logout">Sign out</button></div>
+    <p class="hint">The app POSTs JSON <code>{"username":…,"password":…}</code> to the endpoint and treats any 2xx as success (a <code>token</code> field in the reply is kept). If your API differs, adjust the endpoint or use demo mode. Saving stores credentials in this device's localStorage.</p>
+    <p class="hint" id="sess2"></p>
+  </div>
+  <div class="card"><h3>MQTT broker</h3>
+    <label class="f"><span>WebSocket URL (wss:// required when the app is served over HTTPS)</span><input id="set-mqtturl" placeholder="wss://broker.example:8084/mqtt" spellcheck="false" inputmode="url"></label>
+    <div class="grid2">
+      <label class="f"><span>Username (optional)</span><input id="set-mqttuser" autocomplete="off" autocapitalize="none"></label>
+      <label class="f"><span>Password (optional)</span><input id="set-mqttpass" type="password" autocomplete="off"></label>
+    </div>
+    <div class="grid2">
+      <label class="f"><span>Client ID (optional)</span><input id="set-cid" placeholder="auto" spellcheck="false"></label>
+      <label class="f"><span>Command topic (publish)</span><input id="set-cmdtopic" spellcheck="false"></label>
+    </div>
+    <label class="f"><span>Subscribe topics (comma-separated)</span><input id="set-sub" spellcheck="false"></label>
+    <div class="row"><button class="btn primary" id="set-mqtt-connect">Connect</button><button class="btn danger" id="set-mqtt-disconnect">Disconnect</button></div>
+    <p class="hint">Browsers can't speak raw-TCP MQTT (1883/8883) — your broker must expose WebSockets with TLS: EMQX <code>:8084/mqtt</code>, Mosquitto <code>:8081</code>, HiveMQ <code>:8000</code>.</p>
+  </div>
+  <div class="card"><h3>Simulated tracker</h3>
+    <label class="f"><input type="checkbox" id="set-sim"> run a fake tracker (works fully offline)</label>
+    <div class="grid2">
+      <label class="f"><span>Demo latitude</span><input id="set-simlat" inputmode="decimal"></label>
+      <label class="f"><span>Demo longitude</span><input id="set-simlon" inputmode="decimal"></label>
+    </div>
+    <p class="hint">The simulator feeds position + battery / speed / satellite telemetry through the same pipeline as real data, and answers published commands with an ack — so you can try everything before wiring hardware.</p>
+  </div>
+  <div class="card"><h3>Data &amp; storage</h3>
+    <p class="hint" id="set-est"></p>
+    <div class="row"><button class="btn mini" id="set-persist">Request persistent storage</button><button class="btn mini danger" id="set-clearall">Erase all local data</button></div>
+    <p class="hint">History lives in IndexedDB. On iOS Safari, install the app to the home screen — otherwise its storage can be purged after 7 days of non-use.</p>
+  </div>
+  <div class="card"><h3>Compatibility &amp; platform limits</h3>
+    <div class="tbl-wrap"><table class="compat">
+      <thead><tr><th>Capability</th><th>Android</th><th>iOS</th><th>Notes</th></tr></thead>
+      <tbody>
+        <tr><td>Login + saved credentials</td><td>✅</td><td>✅</td><td>Website API must allow CORS if the app is hosted on another domain.</td></tr>
+        <tr><td>MQTT telemetry / commands</td><td>✅</td><td>✅</td><td>WebSocket + TLS only (wss://). Raw TCP 1883/8883 is impossible in a browser.</td></tr>
+        <tr><td>Local history (IndexedDB)</td><td>✅</td><td>✅</td><td>On iOS install to home screen, else Safari may purge after 7 days idle.</td></tr>
+        <tr><td>BLE (Web Bluetooth)</td><td>✅ Chrome/Edge</td><td>❌</td><td>Not in iOS Safari or any iOS browser. Workaround: Capacitor wrapper.</td></tr>
+        <tr><td>Live map</td><td>✅</td><td>✅</td><td>Leaflet + OpenStreetMap tiles; tiles need internet.</td></tr>
+        <tr><td>QR / barcode camera</td><td>✅</td><td>✅</td><td>Native BarcodeDetector on Android; JS fallback on iOS. Needs HTTPS.</td></tr>
+        <tr><td>Background operation</td><td>⚠️</td><td>⚠️</td><td>Connection pauses when app is hidden. Web Push can notify (iOS 16.4+, installed app only).</td></tr>
+        <tr><td>Install as app</td><td>✅ auto prompt</td><td>✅ manual</td><td>iOS: Safari → Share → Add to Home Screen.</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+  <div class="card"><h3>Deploying this app</h3>
+    <p class="hint" style="margin-top:0">Host this single HTML file on any HTTPS server (your website, GitHub Pages, Netlify…). Android Chrome offers “Install app”; on iOS use Safari → Share → Add to Home Screen. Drop the provided <code>sw.js</code> next to it for offline use. Camera, geolocation, BLE and WebSockets all require HTTPS. For iOS BLE support, wrap this same file with Capacitor and its Bluetooth-le plugin.</p>
+  </div>
+</div>
+
+</main>
+<nav id="tabs">
+  <button data-nav="home" class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11.5 12 4l9 7.5"/><path d="M6 10v9h12v-9"/></svg><span>Home</span></button>
+  <button data-nav="map"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-7-6.1-7-11a7 7 0 0 1 14 0c0 4.9-7 11-7 11z"/><circle cx="12" cy="10" r="2.6"/></svg><span>Map</span></button>
+  <button data-nav="tracker"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 6.5l11 11L12 22V2l5.5 4.5-11 11"/></svg><span>Tracker</span></button>
+  <button data-nav="scan"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M4 12h16"/></svg><span>Scan</span></button>
+  <button data-nav="history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2.5"/></svg><span>History</span></button>
+</nav>
+</div>
+<div id="toast" role="status"></div>
+<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<script>
+'use strict';
+/* ---------- helpers ---------- */
+const $ = id => document.getElementById(id);
+const on = (id, ev, fn) => { const el = $(id); if (el) el.addEventListener(ev, fn); };
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const now = () => Date.now();
+const fdt = ts => new Date(ts).toLocaleString(undefined, { hour12: false });
+const num = v => { const n = parseFloat(v); return isFinite(n) ? n : null; };
+let toastT = null;
+function toast(msg, ms = 3200) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), ms); }
+function loadScript(src) { return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('failed to load ' + src)); document.head.appendChild(s); }); }
+function download(name, text, mime) { const b = new Blob([text], { type: mime || 'application/octet-stream' }); const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
+function setStatus(k, v) { S[k] = v; const cls = v === 'on' ? 'ok' : v === 'busy' ? 'warn' : 'off'; ['dot-' + k, 'cd-' + k].forEach(id => { const d = $(id); if (d) d.className = 'dot ' + cls; }); const sub = $('sub-' + k); if (sub) sub.textContent = v === 'on' ? (k === 'sim' ? 'running' : 'connected') : v === 'busy' ? 'connecting…' : k === 'sim' ? 'off' : 'not connected'; }
+const hexOf = bytes => [...bytes].map(b => b.toString(16).padStart(2, '0')).join(' ');
+
+/* ---------- config & session ---------- */
+const CFG_KEY = 'tc_cfg_v1';
+const DEF_CFG = {
+  site: '', user: '', pass: '', save: false,
+  mqttUrl: 'wss://broker.emqx.io:8084/mqtt', mqttUser: '', mqttPass: '', cid: '',
+  sub: 'tracker/telemetry, tracker/position', cmdTopic: 'tracker/cmd',
+  bleSvc: '6e400001-b5a3-f393-e0a9-e50e24dcca9e',
+  bleN: '6e400003-b5a3-f393-e0a9-e50e24dcca9e',
+  bleW: '6e400002-b5a3-f393-e0a9-e50e24dcca9e',
+  sim: false, simLat: '37.7793', simLon: '-122.4192'
+};
+const S = { cfg: { ...DEF_CFG }, session: { user: null, demo: false, token: null }, mqtt: 'off', ble: 'off', sim: 'off' };
+function loadCfg() { try { S.cfg = { ...DEF_CFG, ...(JSON.parse(localStorage.getItem(CFG_KEY)) || {}) }; } catch (e) { S.cfg = { ...DEF_CFG }; } }
+function saveCfg() { const c = { ...S.cfg }; if (!S.cfg.save) c.pass = ''; try { localStorage.setItem(CFG_KEY, JSON.stringify(c)); } catch (e) {} }
+const BIND = [['set-site', 'site'], ['set-user', 'user'], ['set-pass', 'pass'], ['set-mqtturl', 'mqttUrl'], ['set-mqttuser', 'mqttUser'], ['set-mqttpass', 'mqttPass'], ['set-cid', 'cid'], ['set-sub', 'sub'], ['set-cmdtopic', 'cmdTopic'], ['ble-svc', 'bleSvc'], ['ble-notify', 'bleN'], ['ble-write', 'bleW'], ['set-simlat', 'simLat'], ['set-simlon', 'simLon']];
+function bindCfg() {
+  for (const [id, k] of BIND) { const el = $(id); if (!el) continue; el.value = S.cfg[k] == null ? '' : String(S.cfg[k]); el.addEventListener('input', () => { S.cfg[k] = el.value; saveCfg(); }); }
+  const cb = $('set-save');
+  cb.checked = !!S.cfg.save;
+  cb.addEventListener('change', () => { S.cfg.save = cb.checked; if (cb.checked) S.cfg.pass = $('set-pass').value; saveCfg(); if (cb.checked) toast('Credentials will be stored on this device (plain localStorage).'); });
+  const sb = $('set-sim');
+  sb.checked = S.cfg.sim === true;
+  sb.addEventListener('change', () => { S.cfg.sim = sb.checked; saveCfg(); if (sb.checked) Sim.start(); else Sim.stop(); });
+  const hint = $('cmd-topic-hint'); if (hint) hint.textContent = S.cfg.cmdTopic || '(none)';
+}
+
+/* ---------- IndexedDB history ---------- */
+const DB = (() => {
+  let db = null;
+  const MEM = { telemetry: [], positions: [], commands: [] };
+  const NAMES = ['telemetry', 'positions', 'commands'];
+  const CAP = 3000;
+  function open() {
+    return new Promise(res => {
+      if (!('indexedDB' in window)) return res(false);
+      let rq; try { rq = indexedDB.open('tracker_companion', 1); } catch (e) { return res(false); }
+      rq.onupgradeneeded = e => { const d = e.target.result; NAMES.forEach(n => { if (!d.objectStoreNames.contains(n)) d.createObjectStore(n, { keyPath: 'id', autoIncrement: true }); }); };
+      rq.onsuccess = e => { db = e.target.result; res(true); };
+      rq.onerror = () => res(false);
+      rq.onblocked = () => res(false);
+    });
+  }
+  function add(store, obj) {
+    if (db) { try { db.transaction(store, 'readwrite').objectStore(store).put(obj); } catch (e) {} }
+    else { const a = MEM[store]; a.push(obj); if (a.length > CAP) a.splice(0, a.length - CAP); }
+  }
+  async function all(store, limit = 300) {
+    if (db) return new Promise(res => {
+      try { const rq = db.transaction(store).objectStore(store).getAll(); rq.onsuccess = () => res((rq.result || []).slice(-limit).reverse()); rq.onerror = () => res([]); }
+      catch (e) { res([]); }
+    });
+    return MEM[store].slice(-limit).reverse();
+  }
+  async function clear(store) { if (db) { try { db.transaction(store, 'readwrite').objectStore(store).clear(); } catch (e) {} } MEM[store] = []; }
+  return { open, add, all, clear, has: () => !!db };
+})();
+
+/* ---------- unified ingest (MQTT / BLE / sim / GPS all funnel here) ---------- */
+function parsePos(o) {
+  if (!o || typeof o !== 'object') return null;
+  const lat = num(o.lat != null ? o.lat : o.latitude), lon = num(o.lon != null ? o.lon : (o.lng != null ? o.lng : o.longitude));
+  if (lat === null || lon === null || Math.abs(lat) > 90 || Math.abs(lon) > 180) return null;
+  return { ts: now(), lat: lat, lon: lon, acc: num(o.acc != null ? o.acc : o.accuracy), spd: num(o.speed != null ? o.speed : o.spd), bat: num(o.battery != null ? o.battery : o.bat), sat: num(o.sats != null ? o.sats : (o.satellites != null ? o.satellites : o.sat)) };
+}
+function ingest(topic, text, source) {
+  text = String(text == null ? '' : text);
+  if (text.length > 4000) text = text.slice(0, 4000) + '…';
+  const rec = { ts: now(), src: source, topic: topic, text: text };
+  DB.add('telemetry', rec);
+  let obj = null; try { obj = JSON.parse(text); } catch (e) {}
+  const p = parsePos(obj);
+  if (p) { p.src = source; DB.add('positions', p); MapMod.upsert(p); }
+  Home.lastMsg(rec, obj);
+  History.dirty = true;
+}
+
+/* ---------- home view ---------- */
+const Home = (() => {
+  let lastObj = null, lastRec = null;
+  function lastMsg(rec, obj) { lastObj = obj; lastRec = rec; render(); }
+  function render() {
+    const el = $('last-msg'); if (!el) return;
+    if (!lastRec) { el.innerHTML = '<p class="hint" style="margin-top:0">No messages yet — connect MQTT or start the simulator in Settings.</p>'; $('last-meta').textContent = ''; return; }
+    $('last-meta').textContent = fdt(lastRec.ts) + ' • ' + lastRec.src + (lastRec.topic ? ' • ' + lastRec.topic : '');
+    if (lastObj && typeof lastObj === 'object' && !(lastObj instanceof Array)) {
+      el.innerHTML = '<div class="kv">' + Object.entries(lastObj).slice(0, 12).map(kv => '<div class="kv-row"><span>' + esc(kv[0]) + '</span><b>' + esc(typeof kv[1] === 'object' ? JSON.stringify(kv[1]).slice(0, 60) : String(kv[1])) + '</b></div>').join('') + '</div>';
+    } else { el.textContent = lastRec.text.slice(0, 300); }
+  }
+  return { lastMsg: lastMsg, render: render };
+})();
+
+/* ---------- navigation ---------- */
+const VIEWS = ['home', 'map', 'tracker', 'scan', 'history', 'settings'];
+function show(v) {
+  VIEWS.forEach(x => { const el = $('view-' + x); if (el) el.classList.toggle('active', x === v); });
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.nav === v));
+  if (v === 'map') MapMod.show();
+  if (v === 'history') History.render();
+  if (v === 'settings') Settings.renderEst();
+  if (v !== 'scan') Scan.stop();
+  window.scrollTo(0, 0);
+}
+
+/* ---------- PWA: inline manifest + icons + SW + install ---------- */
+(function pwa() {
+  try {
+    const icon = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192"><rect width="192" height="192" rx="42" fill="#0b0f14"/><path d="M96 30c-25 0-45 20-45 44 0 32 45 88 45 88s45-56 45-88c0-24-20-44-45-44z" fill="#4da3ff"/><circle cx="96" cy="73" r="16" fill="#0b0f14"/></svg>');
+    const man = { name: 'Tracker Companion', short_name: 'Tracker', start_url: '.', scope: '.', display: 'standalone', background_color: '#0b0f14', theme_color: '#0b0f14', icons: [{ src: icon, sizes: 'any', type: 'image/svg+xml', purpose: 'any' }] };
+    const l = document.createElement('link'); l.rel = 'manifest'; l.href = 'data:application/manifest+json,' + encodeURIComponent(JSON.stringify(man)); document.head.appendChild(l);
+    const c = document.createElement('canvas'); c.width = c.height = 180; const g = c.getContext('2d');
+    g.fillStyle = '#0b0f14'; g.fillRect(0, 0, 180, 180);
+    g.fillStyle = '#4da3ff'; g.beginPath(); g.arc(90, 74, 40, 0, 7); g.fill();
+    g.beginPath(); g.moveTo(66, 102); g.lineTo(114, 102); g.lineTo(90, 152); g.closePath(); g.fill();
+    g.fillStyle = '#0b0f14'; g.beginPath(); g.arc(90, 74, 15, 0, 7); g.fill();
+    const ai = document.createElement('link'); ai.rel = 'apple-touch-icon'; ai.href = c.toDataURL('image/png'); document.head.appendChild(ai);
+  } catch (e) {}
+  if (location.protocol.indexOf('http') === 0 && 'serviceWorker' in navigator) { navigator.serviceWorker.register('./sw.js').catch(function () {}); }
+  let deferred = null; const ib = $('btn-install');
+  window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferred = e; if (ib) ib.style.display = ''; });
+  on('btn-install', 'click', function () { if (!deferred) return; deferred.prompt(); deferred = null; ib.style.display = 'none'; });
+  const standalone = (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+  if (!standalone && /iPad|iPhone|iPod/.test(navigator.userAgent)) { const n = $('ios-hint'); if (n) n.style.display = ''; }
+})();
+/* ---------- MQTT over WebSocket ---------- */
+const Mqtt = (() => {
+  let client = null;
+  function connect() {
+    if (typeof mqtt === 'undefined') { toast('MQTT library not loaded — check internet connection.'); return; }
+    const url = (S.cfg.mqttUrl || '').trim();
+    if (!/^wss?:\/\//i.test(url)) { toast('Broker URL must start with ws:// or wss:// — browsers cannot open raw TCP 1883.'); return; }
+    disconnect();
+    setStatus('mqtt', 'busy');
+    const opts = { clientId: (S.cfg.cid || 'tcmp-' + Math.random().toString(16).slice(2, 10)), keepalive: 30, reconnectPeriod: 4000, connectTimeout: 8000, clean: true };
+    if (S.cfg.mqttUser) { opts.username = S.cfg.mqttUser; opts.password = S.cfg.mqttPass; }
+    try { client = mqtt.connect(url, opts); } catch (e) { setStatus('mqtt', 'off'); toast('Connect failed: ' + e.message); return; }
+    client.on('connect', () => {
+      setStatus('mqtt', 'on');
+      const subs = (S.cfg.sub || '').split(',').map(s => s.trim()).filter(Boolean);
+      subs.forEach(t => client.subscribe(t, { qos: 1 }));
+      toast('MQTT connected' + (subs.length ? ' — subscribed: ' + subs.join(', ') : ''));
+    });
+    client.on('reconnect', () => setStatus('mqtt', 'busy'));
+    client.on('close', () => setStatus('mqtt', 'off'));
+    client.on('error', e => { toast('MQTT error: ' + (e && e.message ? e.message : e)); setStatus('mqtt', 'off'); try { client.end(true); } catch (x) {} });
+    client.on('message', (t, payload) => ingest(t, payload.toString(), 'mqtt'));
+  }
+  function disconnect() { if (client) { try { client.end(true); } catch (e) {} client = null; } setStatus('mqtt', 'off'); }
+  function publish(topic, msg) {
+    if (client && client.connected) client.publish(topic, String(msg), { qos: 1 });
+    else toast('MQTT not connected — command logged locally only.');
+    DB.add('commands', { ts: now(), src: 'app', topic: topic, text: String(msg) });
+    History.dirty = true;
+    if (S.sim === 'on') Sim.ack(msg);
+  }
+  return { connect: connect, disconnect: disconnect, publish: publish, connected: () => !!(client && client.connected) };
+})();
+
+/* ---------- live map ---------- */
+const MapMod = (() => {
+  let map = null, marker = null, trail = null, me = null, last = null, follow = true, failed = false;
+  function pulseIcon(L) { return L.divIcon({ className: 'pulse-wrap', html: '<div class="pulse"><i></i></div>', iconSize: [18, 18], iconAnchor: [9, 9] }); }
+  function renderInfo() {
+    const el = $('map-info'); if (!el) return;
+    if (!last) { el.textContent = 'No fix yet.'; return; }
+    el.textContent = 'lat ' + last.lat.toFixed(5) + ', lon ' + last.lon.toFixed(5) +
+      (last.acc != null ? ' • acc ±' + last.acc + ' m' : '') +
+      (last.spd != null ? ' • ' + last.spd + ' km/h' : '') +
+      (last.bat != null ? ' • battery ' + last.bat + '%' : '') +
+      (last.sat != null ? ' • ' + last.sat + ' sats' : '') +
+      ' • updated ' + new Date(last.ts).toLocaleTimeString(undefined, { hour12: false });
+  }
+  function show() {
+    if (failed) return;
+    if (typeof L === 'undefined') { failed = true; $('map').innerHTML = '<p class="hint" style="padding:12px">Map library could not load (offline?). Reconnect and reload the page.</p>'; return; }
+    if (!map) {
+      map = L.map('map').setView([parseFloat(S.cfg.simLat) || 37.7793, parseFloat(S.cfg.simLon) || -122.4192], 13);
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap contributors' }).addTo(map);
+      trail = L.polyline([], { color: '#4da3ff', weight: 3, opacity: 0.8 }).addTo(map);
+      marker = L.marker(map.getCenter(), { icon: pulseIcon(L) }).addTo(map);
+      DB.all('positions', 300).then(ps => {
+        const seq = ps.slice().reverse();
+        if (seq.length) {
+          trail.setLatLngs(seq.map(p => [p.lat, p.lon]));
+          last = seq[seq.length - 1];
+          marker.setLatLng([last.lat, last.lon]);
+          map.setView([last.lat, last.lon], Math.max(map.getZoom(), 14));
+          renderInfo();
+        }
+      });
+    }
+    setTimeout(() => { if (map) map.invalidateSize(); }, 60);
+    renderInfo();
+  }
+  function upsert(p) { last = p; if (map) { marker.setLatLng([p.lat, p.lon]); trail.addLatLng([p.lat, p.lon]); const pts = trail.getLatLngs(); if (pts.length > 800) trail.setLatLngs(pts.slice(-800)); if (follow) map.setView([p.lat, p.lon], map.getZoom(), { animate: true }); renderInfo(); } }
+  function toggleFollow() { follow = !follow; const b = $('btn-follow'); if (b) { b.textContent = 'Follow: ' + (follow ? 'on' : 'off'); b.classList.toggle('on', follow); } if (follow && map && last) map.setView([last.lat, last.lon], map.getZoom(), { animate: true }); }
+  function locate() {
+    if (!navigator.geolocation) { toast('Geolocation not available.'); return; }
+    toast('Locating this device…');
+    navigator.geolocation.getCurrentPosition(gp => {
+      const c = [gp.coords.latitude, gp.coords.longitude];
+      setStatus('gps', 'on'); const sub = $('sub-gps'); if (sub) sub.textContent = '±' + Math.round(gp.coords.accuracy) + ' m';
+      if (map) {
+        if (me) me.setLatLng(c); else me = L.circleMarker(c, { radius: 7, color: '#fff', weight: 2, fillColor: '#31d07e', fillOpacity: 1 }).addTo(map).bindPopup('This device (GPS)');
+        map.setView(c, 16);
+      }
+    }, err => { setStatus('gps', 'off'); toast('GPS error: ' + err.message); }, { enableHighAccuracy: true, timeout: 8000, maximumAge: 20000 });
+  }
+  function clearTrail() { if (trail) trail.setLatLngs([]); }
+  return { show: show, upsert: upsert, toggleFollow: toggleFollow, locate: locate, clearTrail: clearTrail };
+})();
+
+/* ---------- BLE (Web Bluetooth) ---------- */
+const BLE = (() => {
+  const NUS = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
+  let device = null, nChar = null, wChar = null;
+  const supported = () => !!navigator.bluetooth;
+  function normUuid(u) { u = (u || '').trim(); return /^[0-9a-fA-F]{4}$/.test(u) ? parseInt(u, 16) : u; }
+  function bleLog(line) { const el = $('ble-log'); if (!el) return; const d = document.createElement('div'); d.textContent = new Date().toLocaleTimeString(undefined, { hour12: false }) + ' ' + line; el.prepend(d); while (el.childNodes.length > 60) el.removeChild(el.lastChild); }
+  async function connect() {
+    if (!supported()) { toast('Web Bluetooth is not available in this browser.'); return; }
+    const svc = normUuid(S.cfg.bleSvc), nu = normUuid(S.cfg.bleN), wu = normUuid(S.cfg.bleW);
+    let dev;
+    try { dev = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: [svc, 0x180f, NUS] }); }
+    catch (e) { toast('Device picker cancelled or failed: ' + e.message); return; }
+    device = dev; setStatus('ble', 'busy');
+    $('ble-device').textContent = 'Connecting to ' + (dev.name || dev.id) + '…';
+    try {
+      const server = await dev.gatt.connect();
+      const service = await server.getPrimaryService(svc);
+      nChar = await service.getCharacteristic(nu);
+      await nChar.startNotifications();
+      nChar.addEventListener('characteristicvaluechanged', onNotify);
+      try { wChar = await service.getCharacteristic(wu); } catch (e) { wChar = null; }
+      dev.addEventListener('gattserverdisconnected', () => { setStatus('ble', 'off'); $('ble-device').textContent = 'Disconnected.'; });
+      setStatus('ble', 'on');
+      $('ble-device').textContent = 'Connected: ' + (dev.name || dev.id) + (wChar ? '' : ' (no writable characteristic found — check the write UUID)');
+      bleLog('connected to ' + (dev.name || dev.id));
+      tryReadBattery(server);
+    } catch (e) {
+      setStatus('ble', 'off'); wChar = null; nChar = null;
+      $('ble-device').textContent = 'Failed: ' + e.message;
+      toast('BLE connect failed: ' + e.message + ' — check the UUIDs match your firmware.');
+    }
+  }
+  function disconnect() { try { if (device && device.gatt && device.gatt.connected) device.gatt.disconnect(); } catch (e) {} device = null; nChar = null; wChar = null; setStatus('ble', 'off'); $('ble-device').textContent = 'Not connected.'; }
+  function onNotify(e) {
+    const dv = e.target.value;
+    const bytes = new Uint8Array(dv.buffer || dv);
+    let text = ''; try { text = new TextDecoder().decode(bytes); } catch (x) {}
+    const printable = /^[\x20-\x7e\r\n\t]*$/.test(text);
+    bleLog('← ' + (printable ? text.trim() || '(empty)' : '(binary)') + '  [' + hexOf(bytes) + ']');
+    ingest('ble/' + (device && device.name || 'device'), printable && text.trim() ? text : hexOf(bytes), 'ble');
+  }
+  async function send(raw, mode) {
+    if (!wChar) { toast('Not connected (or device has no writable characteristic).'); return; }
+    let bytes;
+    if (mode === 'hex') {
+      const h = String(raw).replace(/0x/gi, '').replace(/[^0-9a-fA-F]/g, '');
+      if (!h.length || h.length % 2) { toast('Hex needs an even number of digits.'); return; }
+      bytes = new Uint8Array(h.match(/../g).map(x => parseInt(x, 16)));
+    } else {
+      const nl = $('ble-nl') && $('ble-nl').checked && !/\n$/.test(raw) ? '\n' : '';
+      bytes = new TextEncoder().encode(raw + nl);
+    }
+    try {
+      if (wChar.writeValueWithResponse) await wChar.writeValueWithResponse(bytes); else await wChar.writeValue(bytes);
+      const shown = mode === 'hex' ? '[' + hexOf(bytes) + ']' : raw;
+      bleLog('→ ' + shown);
+      DB.add('commands', { ts: now(), src: 'ble', topic: device && device.name || 'ble', text: shown });
+      History.dirty = true;
+    } catch (e) { toast('Write failed: ' + e.message); }
+  }
+  async function tryReadBattery(server) {
+    try {
+      const bs = await server.getPrimaryService(0x180f);
+      const bc = await bs.getCharacteristic(0x2a19);
+      const v = await bc.readValue();
+      const pct = v.getUint8(0);
+      bleLog('battery: ' + pct + '%');
+      toast('Device battery: ' + pct + '%');
+    } catch (e) {}
+  }
+  return { connect: connect, disconnect: disconnect, send: send, supported: supported };
+})();
+/* ---------- QR / barcode scanner ---------- */
+const Scan = (() => {
+  const ZXING_URL = 'https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js';
+  let stream = null, det = null, zx = null, tok = 0, running = false, lastHit = '';
+  function beep() { try { const ac = new (window.AudioContext || window.webkitAudioContext)(); const o = ac.createOscillator(); const g = ac.createGain(); o.frequency.value = 880; g.gain.value = 0.06; o.connect(g); g.connect(ac.destination); o.start(); setTimeout(() => { o.stop(); ac.close(); }, 120); } catch (e) {} }
+  function hit(value, fmt) {
+    if (!value || value === lastHit) return;
+    lastHit = value; beep();
+    $('scan-result').innerHTML = '<b style="word-break:break-all">' + esc(value) + '</b> <span class="mut">(' + esc(fmt || 'code') + ')</span>';
+    toast('Scanned: ' + value.slice(0, 60));
+  }
+  async function start() {
+    if (running) return;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { toast('Camera API unavailable — serve the app over HTTPS.'); return; }
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } }); }
+    catch (e) { toast('Camera denied or unavailable: ' + e.message); return; }
+    const v = $('scan-video'); v.srcObject = stream;
+    try { await v.play(); } catch (e) {}
+    running = true; $('scan-start').disabled = true; $('scan-stop').disabled = false;
+    if ('BarcodeDetector' in window) {
+      try { det = new window.BarcodeDetector({ formats: ['qr_code', 'ean_13', 'ean_8', 'code_128', 'code_39', 'upc_a', 'upc_e', 'itf', 'codabar', 'pdf417', 'aztec', 'data_matrix'] }); }
+      catch (e) { try { det = new window.BarcodeDetector(); } catch (x) { det = null; } }
+    }
+    if (det) { $('scan-note').textContent = 'Using the native BarcodeDetector (fast). Point the camera at a code.'; loop(++tok); }
+    else {
+      try {
+        await loadScript(ZXING_URL);
+        zx = new window.ZXing.BrowserMultiFormatReader();
+        zx.decodeFromVideoElementContinuously(v, res => { if (res && running) hit(res.getText(), 'barcode'); });
+        $('scan-note').textContent = 'Using the ZXing JS fallback (no native BarcodeDetector in this browser — typical on iOS).';
+      } catch (e) { toast('Could not load the scanner fallback (offline?).'); stop(); }
+    }
+  }
+  async function loop(t) {
+    if (!running || t !== tok) return;
+    const v = $('scan-video');
+    if (v && v.readyState >= 2) { try { const codes = await det.detect(v); if (codes && codes.length) hit(codes[0].rawValue, codes[0].format); } catch (e) {} }
+    setTimeout(() => requestAnimationFrame(() => loop(t)), 180);
+  }
+  function stop() {
+    if (!running && !stream) { $('scan-start').disabled = false; $('scan-stop').disabled = true; return; }
+    running = false; tok++; det = null;
+    if (zx) { try { zx.reset(); } catch (e) {} zx = null; }
+    if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+    const v = $('scan-video'); if (v) v.srcObject = null;
+    $('scan-start').disabled = false; $('scan-stop').disabled = true;
+  }
+  return { start: start, stop: stop, last: () => lastHit };
+})();
+
+/* ---------- simulated tracker ---------- */
+const Sim = (() => {
+  let timer = null, lat = 0, lon = 0, bat = 87;
+  function tick() {
+    const ms = now();
+    lat += Math.sin(ms / 9000) * 0.00022 + (Math.random() - 0.5) * 0.00006;
+    lon += Math.cos(ms / 7000) * 0.00030 + (Math.random() - 0.5) * 0.00006;
+    bat = Math.max(5, bat - 0.05);
+    const msg = { lat: +lat.toFixed(6), lon: +lon.toFixed(6), speed: +(Math.abs(Math.sin(ms / 9000)) * 7 + 1.5).toFixed(1), battery: Math.round(bat), sats: 8 + Math.floor(Math.random() * 4), acc: +(4 + Math.random() * 8).toFixed(1) };
+    ingest('demo/tracker', JSON.stringify(msg), 'sim');
+  }
+  function start() {
+    if (timer) return;
+    lat = parseFloat(S.cfg.simLat) || 37.7793; lon = parseFloat(S.cfg.simLon) || -122.4192; bat = 87;
+    setStatus('sim', 'on');
+    timer = setInterval(tick, 2000);
+    toast('Simulated tracker started — fake data, updates every 2 s.');
+  }
+  function stop() { if (timer) { clearInterval(timer); timer = null; } setStatus('sim', 'off'); }
+  function ack(cmd) { if (!timer) return; setTimeout(() => ingest('demo/tracker/ack', JSON.stringify({ ack: String(cmd).slice(0, 120), ok: true, ts: new Date().toISOString() }), 'sim'), 700); }
+  return { start: start, stop: stop, ack: ack };
+})();
+
+/* ---------- history view ---------- */
+const History = (() => {
+  let tab = 'telemetry';
+  async function render() {
+    const rows = await DB.all(tab, 300);
+    const wrap = $('hist-table');
+    if (!rows.length) { wrap.innerHTML = '<p class="hint">Nothing stored yet for “' + esc(tab) + '”. Connect MQTT, run the simulator, or use BLE.</p>'; }
+    else {
+      wrap.innerHTML = '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Time</th><th>Source / topic</th><th>Data</th></tr></thead><tbody>' +
+        rows.map(r => '<tr><td class="nw">' + fdt(r.ts) + '</td><td class="nw">' + esc(r.src || '') + '<br><span class="mut">' + esc(r.topic || '') + '</span></td><td class="wrap" title="' + esc(r.text) + '">' + esc(String(r.text).slice(0, 160)) + '</td></tr>').join('') +
+        '</tbody></table></div>';
+    }
+    const est = await estimate();
+    $('hist-info').textContent = est;
+  }
+  async function estimate() {
+    let usage = null, quota = null;
+    try { if (navigator.storage && navigator.storage.estimate) { const e = await navigator.storage.estimate(); usage = e.usage; quota = e.quota; } } catch (e) {}
+    return (DB.has() ? 'Storage engine: IndexedDB. ' : 'Storage engine: in-memory fallback (IndexedDB unavailable). ') +
+      (usage != null ? 'App usage: ' + (usage / 1048576).toFixed(1) + ' MB of ~' + (quota / 1048576).toFixed(0) + ' MB quota.' : '');
+  }
+  async function exportJson() { const rows = await DB.all(tab, 5000); download('tracker-' + tab + '.json', JSON.stringify(rows, null, 2), 'application/json'); }
+  async function exportCsv() {
+    const rows = await DB.all(tab, 5000);
+    const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+    let csv = 'time,source,topic,data\n' + rows.map(r => [fdt(r.ts), r.src, r.topic, String(r.text).replace(/\n/g, ' ')].map(q).join(',')).join('\n');
+    download('tracker-' + tab + '.csv', csv, 'text/csv');
+  }
+  async function clear() { await DB.clear(tab); render(); toast('Cleared ' + tab + ' log.'); }
+  function setTab(t) { tab = t; document.querySelectorAll('#hist-tabs button').forEach(b => b.classList.toggle('on', b.dataset.h === t)); render(); }
+  return { render: render, exportJson: exportJson, exportCsv: exportCsv, clear: clear, setTab: setTab, dirty: false };
+})();
+/* ---------- settings: login, session, storage ---------- */
+const Settings = (() => {
+  function renderSession() {
+    const s = S.session;
+    const line = s.user ? ('Signed in as ' + s.user + (s.demo ? ' (demo mode)' : '')) : 'Not signed in.';
+    $('session-info').textContent = line; $('sess2').textContent = line;
+  }
+  async function login() {
+    const url = (S.cfg.site || '').trim(), u = S.cfg.user, p = $('set-pass').value;
+    if (!url) { toast('Enter your website login URL, or use demo mode.'); return; }
+    if (!/^https?:\/\//i.test(url)) { toast('URL must start with http:// or https://.'); return; }
+    toast('Signing in…');
+    try {
+      const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: u, password: p }) });
+      if (!res.ok) { toast('Server replied ' + res.status + ' ' + res.statusText); return; }
+      let data = null; try { data = await res.json(); } catch (e) {}
+      S.session = { user: u || 'user', demo: false, token: data && data.token ? data.token : null };
+      saveCfg(); renderSession(); toast('Signed in as ' + u + '.');
+    } catch (e) {
+      toast('Could not reach the site (' + (e.message || 'network/CORS') + '). The endpoint must allow CORS from this app, or use demo mode.');
+    }
+  }
+  function demo() { S.session = { user: 'demo user', demo: true, token: null }; renderSession(); toast('Demo mode — no server calls, simulator available.'); }
+  function logout() { S.session = { user: null, demo: false, token: null }; renderSession(); toast('Signed out.'); }
+  async function renderEst() {
+    let usage = null, quota = null;
+    try { if (navigator.storage && navigator.storage.estimate) { const e = await navigator.storage.estimate(); usage = e.usage; quota = e.quota; } } catch (e) {}
+    $('set-est').textContent = (usage != null ? 'Using ' + (usage / 1048576).toFixed(1) + ' MB of ~' + (quota / 1048576).toFixed(0) + ' MB quota. ' : '') + (DB.has() ? 'IndexedDB active.' : 'IndexedDB unavailable — using in-memory fallback.');
+  }
+  return { renderSession: renderSession, login: login, demo: demo, logout: logout, renderEst: renderEst };
+})();
+
+/* ---------- wiring & init ---------- */
+function shareGps() {
+  if (!navigator.geolocation) { toast('Geolocation not available.'); return; }
+  navigator.geolocation.getCurrentPosition(gp => {
+    const msg = { lat: gp.coords.latitude, lon: gp.coords.longitude, acc: Math.round(gp.coords.accuracy), speed: gp.coords.speed != null ? +(gp.coords.speed * 3.6).toFixed(1) : null, ts: new Date().toISOString() };
+    ingest('app/gps', JSON.stringify(msg), 'gps');
+    toast('Phone GPS fix pushed to the pipeline.');
+  }, err => toast('GPS error: ' + err.message), { enableHighAccuracy: true, timeout: 8000 });
+}
+function wireUI() {
+  document.querySelectorAll('#tabs button').forEach(b => b.addEventListener('click', () => show(b.dataset.nav)));
+  on('btn-settings', 'click', () => show('settings'));
+  on('btn-home-settings', 'click', () => show('settings'));
+  on('qa-status', 'click', () => { Mqtt.publish(S.cfg.cmdTopic, JSON.stringify({ cmd: 'status' })); });
+  on('qa-gps', 'click', shareGps);
+  on('btn-follow', 'click', () => MapMod.toggleFollow());
+  on('btn-locate', 'click', () => MapMod.locate());
+  on('btn-trailclear', 'click', () => MapMod.clearTrail());
+  on('ble-connect', 'click', () => BLE.connect());
+  on('ble-disconnect', 'click', () => BLE.disconnect());
+  on('ble-send', 'click', () => { BLE.send($('ble-cmd').value, $('ble-mode').value); });
+  document.querySelectorAll('.qc').forEach(b => b.addEventListener('click', () => { $('ble-cmd').value = b.dataset.c; BLE.send(b.dataset.c, 'text'); }));
+  on('cmd-publish', 'click', () => { const v = $('cmd-payload').value.trim(); if (!v) { toast('Type a payload first.'); return; } Mqtt.publish(S.cfg.cmdTopic, v); toast('Published to ' + S.cfg.cmdTopic); });
+  on('scan-start', 'click', () => Scan.start());
+  on('scan-stop', 'click', () => Scan.stop());
+  on('scan-copy', 'click', () => { const v = Scan.last(); if (!v) return toast('Nothing scanned yet.'); navigator.clipboard && navigator.clipboard.writeText(v).then(() => toast('Copied.')).catch(() => toast('Copy failed.')); });
+  on('scan-ble', 'click', () => { const v = Scan.last(); if (!v) return toast('Nothing scanned yet.'); BLE.send(v, 'text'); });
+  on('scan-mqtt', 'click', () => { const v = Scan.last(); if (!v) return toast('Nothing scanned yet.'); Mqtt.publish(S.cfg.cmdTopic, JSON.stringify({ cmd: 'scan', value: v })); });
+  document.querySelectorAll('#hist-tabs button').forEach(b => b.addEventListener('click', () => History.setTab(b.dataset.h)));
+  on('hist-export-json', 'click', () => History.exportJson());
+  on('hist-export-csv', 'click', () => History.exportCsv());
+  on('hist-clear', 'click', () => History.clear());
+  on('set-login', 'click', () => Settings.login());
+  on('set-demo', 'click', () => Settings.demo());
+  on('set-logout', 'click', () => Settings.logout());
+  on('set-mqtt-connect', 'click', () => Mqtt.connect());
+  on('set-mqtt-disconnect', 'click', () => Mqtt.disconnect());
+  on('set-persist', 'click', () => { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().then(r => toast(r ? 'Storage marked persistent — iOS purge risk reduced.' : 'Browser declined persistent storage.')).catch(() => toast('Persistent storage request failed.')); else toast('Persistent storage not supported here.'); });
+  on('set-clearall', 'click', async () => { await DB.clear('telemetry'); await DB.clear('positions'); await DB.clear('commands'); History.render(); toast('All local logs erased.'); });
+  if (!BLE.supported()) { const b = $('ble-banner'); if (b) b.style.display = ''; }
+}
+(async function init() {
+  loadCfg();
+  DB.open();
+  bindCfg();
+  wireUI();
+  Settings.renderSession();
+  Home.render();
+  setStatus('mqtt', 'off'); setStatus('ble', 'off'); setStatus('sim', 'off');
+  if (S.cfg.sim === true) Sim.start();
+  if (navigator.storage && navigator.storage.persist) { try { navigator.storage.persist(); } catch (e) {} }
+})();
+</script>
+
+</body>
+</html>
