@@ -96,7 +96,7 @@ class ChartView @JvmOverloads constructor(context: Context, attrs: AttributeSet?
             if (b0 == null) {
                 buckets[x] = doubleArrayOf(v, 1.0, p.t.toDouble())
             } else {
-                b0[0] += v; b0[1] += 1; b0[2] = p.t.toDouble()
+                b0[0] += v; b0[1] = b0[1] + 1.0; b0[2] = p.t.toDouble()
             }
         }
         val segs = buckets.entries.sortedBy { it.key }.map { Triple(it.key.toFloat(), it.value[0] / it.value[1], it.value[2].toLong()) }
