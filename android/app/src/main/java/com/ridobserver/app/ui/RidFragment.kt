@@ -14,6 +14,9 @@ import com.ridobserver.app.data.Store
 import com.ridobserver.app.model.Beacon
 import com.ridobserver.app.util.Fmt
 
+/** RecyclerView holder — declared top-level because Kotlin forbids nested classes inside inner classes. */
+private class BeaconVH(val row: View) : RecyclerView.ViewHolder(row)
+
 /** Remote ID BLE scanner tab — beacon list with counters, vendor frame and join status. */
 class RidFragment : Fragment() {
     private lateinit var start: TextView
@@ -67,14 +70,13 @@ class RidFragment : Fragment() {
         adapter.submit(beacons)
     }
 
-    inner class BeaconAdapter : RecyclerView.Adapter<BeaconAdapter.VH>() {
+    private inner class BeaconAdapter : RecyclerView.Adapter<BeaconVH>() {
         private val items = ArrayList<Beacon>()
         fun submit(l: List<Beacon>) { items.clear(); items.addAll(l); notifyDataSetChanged() }
-        class VH(val row: View) : RecyclerView.ViewHolder(row)
-        override fun onCreateViewHolder(p: ViewGroup, vt: Int): VH =
-            VH(layoutInflater.inflate(R.layout.item_beacon, p, false))
+        override fun onCreateViewHolder(p: ViewGroup, vt: Int): BeaconVH =
+            BeaconVH(layoutInflater.inflate(R.layout.item_beacon, p, false))
         override fun getItemCount() = items.size
-        override fun onBindViewHolder(h: VH, pos: Int) {
+        override fun onBindViewHolder(h: BeaconVH, pos: Int) {
             val b = items[pos]
             h.row.findViewById<TextView>(R.id.beaconName).text =
                 (b.name ?: b.bid) + (b.mqttId?.let { "  " + getString(R.string.rid_join, it) } ?: "")

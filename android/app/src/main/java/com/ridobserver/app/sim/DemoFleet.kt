@@ -108,7 +108,7 @@ object DemoFleet {
         fun sc(a: Double?): Int = if (a == null) 0xFFFF else (Math.round((a + 1000) * 2).toInt()).coerceIn(0, 65534)
         w16(m, 13, sc(altBaro)); w16(m, 15, sc(altGeo)); w16(m, 17, sc(height))
         m[19] = 0xAA.toByte(); m[20] = 0x33.toByte()
-        w16(m, 21, (Math.floor((System.currentTimeMillis() % 3600000) / 100).toInt()).coerceAtMost(35999))
+        w16(m, 21, (((System.currentTimeMillis() % 3600000) / 100).toInt()).coerceAtMost(35999))
         m[23] = 0x0A
         return m
     }
@@ -116,7 +116,7 @@ object DemoFleet {
         val m = ByteArray(25); m[0] = 0x42; m[1] = (opLoc and 0x3).toByte()
         w32(m, 2, Math.round((opLat ?: 0.0) * 1e7)); w32(m, 6, Math.round((opLon ?: 0.0) * 1e7))
         w16(m, 10, 1); m[12] = 0; w16(m, 13, 0xFFFF); w16(m, 15, 0xFFFF); m[17] = 0; w16(m, 18, 0xFFFF)
-        w32(m, 20, Math.max(0, Math.floor((System.currentTimeMillis() - 1546300800000L) / 1000)))
+        w32(m, 20, ((System.currentTimeMillis() - 1546300800000L) / 1000).coerceAtLeast(0L))
         return m
     }
     private fun encOp(opId: String?): ByteArray {
@@ -194,7 +194,7 @@ object DemoFleet {
         d.gnssRx += 140 + (0..59).random()
         val payload = JSONObject().apply {
             put("id", d.id); put("board", d.board); put("fw", "1.0.0")
-            put("uptime_s", Math.floor((System.currentTimeMillis() - d.t0) / 1000))
+            put("uptime_s", (System.currentTimeMillis() - d.t0) / 1000)
             put("vbat_mv", d.vbat); put("vbat_pct", d.bat); put("csq", d.csq)
             put("online", true); put("fix", d.fix)
             put("sats", if (d.fix) 11 else 0)
@@ -246,7 +246,7 @@ object DemoFleet {
                     val uasApplied = st.has("uas_id")
                     if (uasApplied) d.uas = d.settings.optString("uas_id").ifEmpty { null }
                 }
-                reply.apply { put("ok", true); put("applied", JSONArray(st?.keys()?.asSequence()?.toList() ?: emptyList())); put("errors", JSONArray()); put("settings", JSONObject(d.settings.toString())) }
+                reply.apply { put("ok", true); put("applied", JSONArray(st?.keys()?.asSequence()?.toList() ?: emptyList<String>())); put("errors", JSONArray()); put("settings", JSONObject(d.settings.toString())) }
             }
             obj.optString("cmd") == "clear" -> {
                 d.settings = JSONObject().apply {

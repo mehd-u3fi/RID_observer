@@ -92,9 +92,12 @@ class ChartView @JvmOverloads constructor(context: Context, attrs: AttributeSet?
         pts.forEach { p ->
             val v = acc(p) ?: return@forEach
             val x = X(p.t).toInt().coerceIn(pl.toInt(), (W - pr).toInt())
-            val b = buckets[x]
-            if (b == null) buckets[x] = doubleArrayOf(v, 1.0, p.t.toDouble())
-            else { b[0] += v; b[1] += 1; b[2] = p.t.toDouble() }
+            val b0 = buckets[x]
+            if (b0 == null) {
+                buckets[x] = doubleArrayOf(v, 1.0, p.t.toDouble())
+            } else {
+                b0[0] += v; b0[1] += 1; b0[2] = p.t.toDouble()
+            }
         }
         val segs = buckets.entries.sortedBy { it.key }.map { Triple(it.key.toFloat(), it.value[0] / it.value[1], it.value[2].toLong()) }
 
@@ -184,7 +187,7 @@ class ChartView @JvmOverloads constructor(context: Context, attrs: AttributeSet?
         val d = java.util.Date(ts)
         val p = { x: Int -> String.format("%02d", x) }
         val hm = p(d.hours) + ":" + p(d.minutes)
-        return if (rangeS > 86400000L * 1.5) (d.month + 1) + "/" + d.date + " " + hm
+        return if (rangeS > 86400000L * 1.5) "" + (d.month + 1) + "/" + d.date + " " + hm
         else if (rangeS > 600000L) hm
         else hm + ":" + p(d.seconds)
     }

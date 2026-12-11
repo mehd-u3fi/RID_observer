@@ -24,7 +24,6 @@ import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polyline
-import org.osmdroid.views.overlay.CircleMarker
 
 /** Device detail: identity/RID/sensors/link cards + route map + history charts. */
 class DetailActivity : AppCompatActivity() {
@@ -76,7 +75,6 @@ class DetailActivity : AppCompatActivity() {
         findViewById<Button>(R.id.detBack).setOnClickListener { finish() }
 
         buildChips()
-        buildHistoryButtons()
         slider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) { drawHistTrack() }
             override fun onStartTrackingTouch(sb: SeekBar?) {}
@@ -115,7 +113,7 @@ class DetailActivity : AppCompatActivity() {
         }
         val t = TextView(this).apply {
             text = getString(titleRes)
-            textSize = 12f; textStyle = Typeface.BOLD
+            textSize = 12f; typeface = Typeface.DEFAULT_BOLD
             setTextColor(ContextCompat.getColor(this@DetailActivity, R.color.mut))
             letterSpacing = 0.08f
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, 0, 0, dp(10)) }
@@ -277,7 +275,7 @@ class DetailActivity : AppCompatActivity() {
             }
             routePin!!.position = GeoPoint(pts.last().lat, pts.last().lon)
             routePin!!.icon = ContextCompat.getDrawable(this, R.drawable.ic_map_pin)!!.mutate().apply { setTint(col) }
-            val bb = BoundingBox.Builder().addAll(pts.map { GeoPoint(it.lat, it.lon) }).build()
+            val bb = bbOf(pts.map { GeoPoint(it.lat, it.lon) })
             detMap.zoomToBoundingBox(bb.increaseByScale(1.25f), false)
             detMapInfo.text = getString(
                 if (r.trackSrc == "hae") R.string.det_track_hae else R.string.det_track_msl) +
@@ -359,10 +357,22 @@ class DetailActivity : AppCompatActivity() {
     }
 
     private var histLine: Polyline? = null
-    private var histStart: CircleMarker? = null
-    private var histCut: CircleMarker? = null
+    private var histStart: Marker? = null
+    private var histCut: Marker? = null
     private var histPin: Marker? = null
     private var fittedFor = ""
+
+    /** osmdroid 6.1.x has no BoundingBox.Builder — compute N/E/S/W bounds directly. */
+    private fun bbOf(points: List<GeoPoint>): BoundingBox {
+        var n = -90.0; var s = 90.0; var e = -180.0; var w = 180.0
+        points.forEach { p ->
+            if (p.latitude > n) n = p.latitude
+            if (p.latitude < s) s = p.latitude
+            if (p.longitude > e) e = p.longitude
+            if (p.longitude < w) w = p.longitude
+        }
+        return BoundingBox(n, e, s, w)
+    }
 
     private fun rangePts(): List<com.ridobserver.app.model.SeriesPoint> {
         val pts = Store.getSeries(devId)
@@ -408,25 +418,25 @@ class DetailActivity : AppCompatActivity() {
         histLine!!.outlinePaint.color = col
         histLine!!.setPoints(shown.map { GeoPoint(it.lat!!, it.lon!!) })
         if (histStart == null) {
-            histStart = CircleMarker(histMap)
-            histStart!!.fillColor = 0xFF2EE58A.toInt()
-            histStart!!.outlineColor = 0xFF2EE58A.toInt()
-            histStart!!.radius = 7f
+            histStart = Marker(histMap)
+            histStart!!.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+            histStart!!.icon = ContextCompat.getDrawable(this, R.drawable.ic_dot_green)
             histMap.overlays.add(histStart)
         }
         histStart!!.position = GeoPoint(shown.first().lat!!, shown.first().lon!!)
         if (idx < max) {
             val cp = pts[idx + 1]
             if (histCut == null) {
-                histCut = CircleMarker(histMap)
-                histCut!!.fillColor = 0xFFFFC44D.toInt()
-                histCut!!.outlineColor = 0xFFFFC44D.toInt()
-                histCut!!.radius = 7f
+                histCut = Marker(histMap)
+                histCut!!.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                histCut!!.icon = ContextCompat.getDrawable(this, R.drawable.ic_dot_yellow)
                 histMap.overlays.add(histCut)
             }
             histCut!!.position = GeoPoint(cp.lat!!, cp.lon!!)
-            histCut!!.isVisible = true
-        } else histCut?.isVisible = false
+        } else if (histCut != null) {
+            histMap.overlays.remove(histCut)
+            histCut = null
+        }
         if (histPin == null) {
             histPin = Marker(histMap)
             histPin!!.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
@@ -437,7 +447,7 @@ class DetailActivity : AppCompatActivity() {
         val key = devId + ":" + rangeS
         if (fittedFor != key) {
             fittedFor = key
-            val bb = BoundingBox.Builder().addAll(shown.map { GeoPoint(it.lat!!, it.lon!!) }).build()
+            val bb = bbOf(shown.map { GeoPoint(it.lat!!, it.lon!!) })
             histMap.zoomToBoundingBox(bb.increaseByScale(1.25f), false)
         }
         histMap.invalidate()

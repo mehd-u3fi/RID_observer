@@ -15,7 +15,7 @@ object RidParser {
         "≥18.5 km", "3 km", "930 m", "370 m", "185 m", "93 m", "30 m", "10 m", "3 m", "1 m", "<1 m"
     )
 
-    private fun u(b: Int) = b and 0xFF
+    private fun u(b: Byte) = b.toInt() and 0xFF
     private fun u16le(m: ByteArray, i: Int) = u(m[i]) or (u(m[i + 1]) shl 8)
     private fun i32le(m: ByteArray, i: Int): Int =
         u(m[i]) or (u(m[i + 1]) shl 8) or (u(m[i + 2]) shl 16) or (u(m[i + 3]) shl 24)

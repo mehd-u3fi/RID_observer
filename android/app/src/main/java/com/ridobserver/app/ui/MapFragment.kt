@@ -46,7 +46,7 @@ class MapFragment : Fragment() {
             Store.devices.values.forEach { it.track.clear() }
             redraw()
         }
-        info.text = getString(R.string.map_notiles).let { "" }
+        info.text = getString(R.string.map_notiles)
         redraw()
     }
 
@@ -75,7 +75,6 @@ class MapFragment : Fragment() {
                 }
                 line.outlinePaint.color = col
                 line.setPoints(pts.map { org.osmdroid.util.GeoPoint(it.lat, it.lon) })
-                line.invalidate()
             }
             // marker at last known position
             val last = pts.lastOrNull()
@@ -90,7 +89,6 @@ class MapFragment : Fragment() {
                 mk.position = org.osmdroid.util.GeoPoint(last.lat, last.lon)
                 mk.icon = pinDrawable(col)
                 mk.title = r.id
-                mk.invalidate()
             }
         }
         val withPos = Store.devices.values.count { it.track.isNotEmpty() }
@@ -101,8 +99,14 @@ class MapFragment : Fragment() {
     private fun fitAll() {
         val pts = Store.devices.values.flatMap { synchronized(it.track) { it.track.toList() } }
         if (pts.isEmpty()) return
-        val bb = BoundingBox.Builder()
-            .addAll(pts.map { org.osmdroid.util.GeoPoint(it.lat, it.lon) }).build()
+        var n = -90.0; var s = 90.0; var e = -180.0; var w = 180.0
+        pts.forEach { p ->
+            if (p.lat > n) n = p.lat
+            if (p.lat < s) s = p.lat
+            if (p.lon > e) e = p.lon
+            if (p.lon < w) w = p.lon
+        }
+        val bb = BoundingBox(n, e, s, w)
         map.zoomToBoundingBox(bb.increaseByScale(1.25f), false)
     }
 

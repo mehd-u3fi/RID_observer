@@ -13,6 +13,7 @@ import androidx.fragment.app.Fragment
 import com.ridobserver.app.R
 import com.ridobserver.app.data.Store
 import com.ridobserver.app.sim.DemoFleet
+import com.ridobserver.app.util.Fmt
 import org.json.JSONArray
 import org.json.JSONObject
 

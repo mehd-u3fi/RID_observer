@@ -115,7 +115,7 @@ object RidScanEngine {
             }
 
             // vendor sensor frame
-            val md = result.scanRecord?.manufacturerData
+            val md = result.scanRecord?.manufacturerSpecificData
             val vend = md?.get(RidParser.VENDOR_COMPANY_ID)
             if (vend != null && vend.isNotEmpty()) {
                 b.vendor = RidParser.parseVendor(vend) to System.currentTimeMillis()

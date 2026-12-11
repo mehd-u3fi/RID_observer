@@ -16,6 +16,10 @@ import androidx.recyclerview.widget.RecyclerView
 import com.ridobserver.app.R
 import com.ridobserver.app.data.Store
 import com.ridobserver.app.model.DeviceRec
+import com.ridobserver.app.util.Fmt
+
+/** RecyclerView holder — declared top-level because Kotlin forbids nested classes inside inner classes. */
+private class DevVH(val row: View) : RecyclerView.ViewHolder(row)
 
 class DevicesFragment : Fragment() {
     private lateinit var tilesHost: LinearLayout
@@ -172,17 +176,16 @@ class DevicesFragment : Fragment() {
     private class TileSpec(val tag: String, val label: Int, val color: Int, val bg: Int, val idx: Int)
 
     /* ---------- device card list ---------- */
-    inner class DevAdapter : RecyclerView.Adapter<DevAdapter.VH>() {
+    private inner class DevAdapter : RecyclerView.Adapter<DevVH>() {
         private val items = ArrayList<DeviceRec>()
         fun submit(l: List<DeviceRec>) { items.clear(); items.addAll(l); notifyDataSetChanged() }
-        class VH(val row: View) : RecyclerView.ViewHolder(row)
 
-        override fun onCreateViewHolder(p: ViewGroup, vt: Int): VH =
-            VH(layoutInflater.inflate(R.layout.item_device, p, false))
+        override fun onCreateViewHolder(p: ViewGroup, vt: Int): DevVH =
+            DevVH(layoutInflater.inflate(R.layout.item_device, p, false))
 
         override fun getItemCount() = items.size
 
-        override fun onBindViewHolder(h: VH, pos: Int) {
+        override fun onBindViewHolder(h: DevVH, pos: Int) {
             val r = items[pos]
             val st = Store.devStatus(r)
             val name = h.row.findViewById<TextView>(R.id.devName)

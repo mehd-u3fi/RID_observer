@@ -4,6 +4,7 @@ import android.os.Handler
 import android.os.Looper
 import com.ridobserver.app.data.Store
 import org.eclipse.paho.client.mqttv3.*
+import org.eclipse.paho.client.mqttv3.persist.MemoryPersistence
 import org.json.JSONObject
 
 /**
@@ -53,8 +54,10 @@ object MqttEngine : Store.Publisher {
                 keepAliveInterval = 30
                 connectionTimeout = 8
                 isAutomaticReconnect = false
-                userName = Store.cfgStr("mqttUser").ifEmpty { null }
-                password = Store.cfgStr("mqttPass").ifEmpty { null }.toCharArray()
+                val user = Store.cfgStr("mqttUser")
+                val pass = Store.cfgStr("mqttPass")
+                if (user.isNotEmpty()) userName = user
+                if (pass.isNotEmpty()) password = pass.toCharArray()
             }
             c.setCallback(object : MqttCallbackExtended {
                 override fun connectComplete(reconnect: Boolean, serverURI: String?) {
