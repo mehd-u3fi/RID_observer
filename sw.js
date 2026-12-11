@@ -2,7 +2,7 @@
    Drop this file next to rid-observer.html on your HTTPS host (the harness
    broker.js serves it too). Caches the app shell + CDN libraries so the app
    opens offline; the MQTT connection itself is never cached. */
-const CACHE = 'rid-observer-v3';
+const CACHE = 'rid-observer-v4';
 const ASSETS = [
   './',
   './rid-observer.html',
