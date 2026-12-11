@@ -1,0 +1,276 @@
+<resources>
+    <string name="app_name">RID Observer</string>
+
+    <!-- tabs -->
+    <string name="tab_devices">Devices</string>
+    <string name="tab_map">Map</string>
+    <string name="tab_rid">Remote ID</string>
+    <string name="tab_scan">Scan</string>
+    <string name="tab_commands">Commands</string>
+    <string name="tab_history">History</string>
+    <string name="tab_settings">Settings</string>
+
+    <!-- status pills (ASTM operational status) -->
+    <string name="st0">Undeclared</string>
+    <string name="st1">Ground</string>
+    <string name="st2">Airborne</string>
+    <string name="st3">Emergency</string>
+    <string name="st4">Sys update</string>
+
+    <!-- feeds -->
+    <string name="feed_broadcast">Remote ID broadcast</string>
+    <string name="feed_sensors">Sensors (5 s)</string>
+    <string name="feed_status">Status (30 s)</string>
+    <string name="feed_position">Position events</string>
+    <string name="feed_ack">Command ack</string>
+    <string name="feeds_h">Feed freshness</string>
+    <string name="fresh_now">fresh</string>
+    <string name="stale">stale</string>
+    <string name="never_seen">never</string>
+
+    <!-- stats -->
+    <string name="stat_fleet">Fleet</string>
+    <string name="stat_air">Airborne</string>
+    <string name="stat_alerts">Alerts</string>
+    <string name="stat_batt">Avg battery</string>
+
+    <!-- devices -->
+    <string name="devices_h">Devices</string>
+    <string name="dev_none">No devices yet — waiting for MQTT traffic, or enable the demo fleet in Settings.</string>
+    <string name="dev_filter_all">All</string>
+    <string name="dev_filter_air">Airborne</string>
+    <string name="dev_filter_ground">Ground</string>
+    <string name="dev_filter_emerg">Emergency</string>
+    <string name="dev_filter_live">Live</string>
+    <string name="dev_filter_stale">Stale feeds</string>
+    <string name="dev_sort_fresh">Newest first</string>
+    <string name="dev_sort_name">By name</string>
+    <string name="dev_sort_status">By status</string>
+    <string name="dev_sort_batt">By battery</string>
+    <string name="dev_lastseen">last seen %1$s ago</string>
+    <string name="dev_nobroadcast">No broadcast without GNSS fix</string>
+    <string name="sat_unit">sat</string>
+    <string name="kmh">km/h</string>
+    <string name="meters">m</string>
+    <string name="now">now</string>
+
+    <!-- alerts -->
+    <string name="alerts_h">Alerts</string>
+    <string name="alert_none">No alerts.</string>
+    <string name="alert_offline">Device offline</string>
+    <string name="alert_nofix">Online but not broadcasting — no GNSS fix</string>
+    <string name="alert_staleb">Remote ID broadcast stale</string>
+    <string name="alert_batt" formatted="false">Battery low (≤20%)</string>
+    <string name="alert_queue">Queue backlog growing</string>
+    <string name="alert_dropped">History records being dropped</string>
+    <string name="alert_ident">UAS ID changed</string>
+    <string name="alert_stalelink">Link stale (sensors &amp; status)</string>
+    <string name="alert_dup">Duplicate UAS ID</string>
+    <string name="alerts_h_name">%1$s — %2$s</string>
+
+    <!-- MQTT chips -->
+    <string name="chip_mqtt">MQTT</string>
+    <string name="chip_ble">BLE</string>
+    <string name="state_on">connected</string>
+    <string name="state_busy">connecting…</string>
+    <string name="state_off">off</string>
+
+    <!-- map -->
+    <string name="map_fitall">Fit all</string>
+    <string name="map_cleart">Clear tracks</string>
+    <string name="map_notiles">Basemap tiles unavailable — device markers still render live.</string>
+
+    <!-- remote ID scanner -->
+    <string name="rid_h">BLE Remote ID scanner</string>
+    <string name="rid_start">Start BLE scan</string>
+    <string name="rid_stop">Stop scan</string>
+    <string name="rid_state_scanning">Scanning…</string>
+    <string name="rid_state_off">Scan stopped.</string>
+    <string name="rid_note">Decodes service data UUID 0xFFFA (app code 0x0D): one 25-byte ASTM F3411-22a message per advertisement, rotating Location → Basic ID → System, plus the vendor sensor frame (company 0xFFFF). Beacons whose UAS ID matches an MQTT device are joined to it automatically.</string>
+    <string name="rid_beacons">Beacons (%1$d)</string>
+    <string name="rid_no_beacons">No beacons yet — start the scan and fly the aircraft nearby.</string>
+    <string name="rid_lastmsg">Last message</string>
+    <string name="rid_rssi">%1$d dBm</string>
+    <string name="rid_lost">%1$d lost</string>
+    <string name="rid_msgs">%1$d msgs</string>
+    <string name="rid_vendor">Sensors: accel %1$s g · mag %2$s µT · heading %3$s · %4$s</string>
+    <string name="rid_vendor_unknown">Vendor frame unknown (ver %1$d)</string>
+    <string name="rid_disturbed">disturbed</string>
+    <string name="rid_steady">steady</string>
+    <string name="rid_loc">Location: lat %1$s, lon %2$s, alt %3$s m, %4$s m/s, dir %5$s°</string>
+    <string name="rid_basic">Basic ID: %1$s (id type %2$d, UA type %3$d)</string>
+    <string name="rid_system">System: operator %1$s, %2$s</string>
+    <string name="rid_text">Text: %1$s</string>
+    <string name="rid_join">→ %1$s</string>
+
+    <!-- scan -->
+    <string name="scan_h">QR / barcode scan</string>
+    <string name="scan_start">Start camera</string>
+    <string name="scan_stop">Stop</string>
+    <string name="scan_none">Nothing scanned yet.</string>
+    <string name="scan_result">Result</string>
+    <string name="scan_copy">Copy</string>
+    <string name="scan_asid">Use as UAS ID</string>
+    <string name="scan_note">Point the camera at the QR / barcode on the aircraft. “Use as UAS ID” sends it to the commands form. Decoding runs fully offline.</string>
+    <string name="scan_perm_denied">Camera permission denied — grant it in system settings.</string>
+    <string name="scan_started">Camera live — looking for codes…</string>
+    <string name="scan_copied">Copied to clipboard</string>
+    <string name="scan_sent">Filled the commands form — open the Commands tab.</string>
+
+    <!-- commands -->
+    <string name="cmd_warn">Changing UAS ID, ID type or Operator ID rewrites the aircraft broadcast identity. The command channel has no authentication beyond whatever the broker enforces.</string>
+    <string name="cmd_h">Device settings</string>
+    <string name="cmd_device">Device</string>
+    <string name="cmd_get">Read settings</string>
+    <string name="cmd_send">Send settings</string>
+    <string name="cmd_clear">Reset to defaults</string>
+    <string name="cmd_inflight">command in flight…</string>
+    <string name="cmd_timeout">Command timed out (no ack in 6 s).</string>
+    <string name="cmd_sent">Command sent to</string>
+    <string name="cmd_board">Board variant</string>
+    <string name="cmd_board_query">Query boards</string>
+    <string name="cmd_board_apply">Switch board (restarts device)</string>
+    <string name="cmd_boardph">Board name</string>
+    <string name="cmd_reply_h">Last reply</string>
+    <string name="cmd_none">—</string>
+    <string name="cmd_applied">applied: %1$s</string>
+    <string name="cmd_errors">errors: %1$s</string>
+    <string name="f_uas_id">UAS ID</string>
+    <string name="f_operator_id">Operator ID</string>
+    <string name="f_id_type">ID type</string>
+    <string name="f_ua_type">UA type</string>
+    <string name="f_op_loctype">Operator location</string>
+    <string name="f_op_loctype_takeoff">Take-off point</string>
+    <string name="f_op_loctype_live">Dynamic (UA position)</string>
+    <string name="f_op_loctype_fixed">Fixed coordinates</string>
+    <string name="f_op_lat">Operator lat</string>
+    <string name="f_op_lon">Operator lon</string>
+    <string name="f_op_alt">Operator alt (m)</string>
+    <string name="f_rid_interval">RID uplink (s)</string>
+    <string name="f_ble_interval">BLE rotation (ms)</string>
+    <string name="f_ble_adv">BLE advert repeat (ms)</string>
+    <string name="f_fix">Fix</string>
+    <string name="f_vbat">Battery</string>
+    <string name="err_vbat">vbat_pct must be 0–100</string>
+    <string name="err_int">must be an integer</string>
+    <string name="err_ble">BLE rotation must be 100–2000</string>
+    <string name="err_bleadv">BLE advert repeat must be 100–2000</string>
+    <string name="err_rid">RID uplink must be 1–60</string>
+    <string name="err_uas">UAS ID must be ≤ 20 chars</string>
+    <string name="id_type_none">0 — None</string>
+    <string name="id_type_serial">1 — Serial number</string>
+    <string name="id_type_caa">2 — CAA registration</string>
+    <string name="id_type_utm">3 — UTM assigned UUID</string>
+    <string name="id_type_session">4 — Session ID</string>
+    <string name="ua_type_none">0 — None</string>
+    <string name="ua_type_aeroplane">1 — Aeroplane</string>
+    <string name="ua_type_heli">2 — Multirotor</string>
+    <string name="ua_type_gyro">3 — Gyroplane</string>
+    <string name="ua_type_vtol">4 — Hybrid VTOL</string>
+    <string name="ua_type_ornithopter">5 — Ornithopter</string>
+    <string name="ua_type_glider">6 — Glider</string>
+    <string name="ua_type_kite">7 — Kite</string>
+    <string name="ua_type_freeballoon">8 — Free balloon</string>
+    <string name="ua_type_captive">9 — Captive balloon</string>
+    <string name="ua_type_airship">10 — Airship</string>
+    <string name="ua_type_parachute">11 — Free-fall / parachute</string>
+    <string name="ua_type_rocket">12 — Rocket</string>
+    <string name="ua_type_tethered">13 — Tethered powered aircraft</string>
+    <string name="ua_type_obstacle">14 — Ground obstacle</string>
+    <string name="ua_type_other">15 — Other</string>
+
+    <!-- detail -->
+    <string name="det_h_identity">Identity</string>
+    <string name="det_h_rid">Remote ID (from pack / BLE)</string>
+    <string name="det_h_sensors">Sensors (5 s)</string>
+    <string name="det_h_link">Link &amp; power</string>
+    <string name="det_lastheard">Last heard</string>
+    <string name="det_h_raw">Raw last message per topic</string>
+    <string name="det_h_track">Route</string>
+    <string name="det_track_hae">track source: broadcast, height above ellipsoid (HAE)</string>
+    <string name="det_track_msl">track source: position events (MSL)</string>
+    <string name="det_norid">No Remote ID messages received yet for this device.</string>
+    <string name="det_nofix">The device reports no GNSS fix, so it is not broadcasting Remote ID.</string>
+    <string name="det_blejoined">BLE beacon joined by UAS ID</string>
+    <string name="det_prov">Source: MQTT + BLE</string>
+    <string name="det_openuas">—</string>
+
+    <!-- history -->
+    <string name="hist_h">History</string>
+    <string name="hist_trackh">Track history</string>
+    <string name="hist_nodata">No data recorded in this range yet.</string>
+    <string name="hist_samples">%1$d samples · stored on this device</string>
+    <string name="hist_play">Play</string>
+    <string name="hist_pause">Pause</string>
+    <string name="hist_cleardev">Clear history</string>
+    <string name="hist_excsv">Export CSV</string>
+    <string name="hist_dist">Distance %1$s · %2$d fixes · %3$s</string>
+    <string name="hist_r_15m">15m</string>
+    <string name="hist_r_1h">1h</string>
+    <string name="hist_r_6h">6h</string>
+    <string name="hist_r_24h">24h</string>
+    <string name="hist_r_7d">7d</string>
+    <string name="hist_r_all">All</string>
+    <string name="hist_m_bat">Battery</string>
+    <string name="hist_m_csq">Cell CSQ</string>
+    <string name="hist_m_satU">Sats used</string>
+    <string name="hist_m_satV">Sats in view</string>
+    <string name="hist_m_spd">Speed</string>
+    <string name="hist_m_alt">Altitude</string>
+    <string name="hist_m_hdop">HDOP</string>
+    <string name="hist_m_q">Queue</string>
+    <string name="hist_cleared">History cleared</string>
+
+    <!-- settings -->
+    <string name="set_broker_h">MQTT broker</string>
+    <string name="set_url">Broker URL</string>
+    <string name="set_url_hint">wss://broker:8084/mqtt or ssl://broker:8883</string>
+    <string name="set_user">Username (optional)</string>
+    <string name="set_pass">Password (optional)</string>
+    <string name="set_tls">Force TLS (wss/ssl)</string>
+    <string name="set_connect">Connect</string>
+    <string name="set_disconnect">Disconnect</string>
+    <string name="set_state">Status</string>
+    <string name="set_state_connected">Connected</string>
+    <string name="set_state_connecting">Connecting…</string>
+    <string name="set_state_disconnected">Disconnected</string>
+    <string name="set_service">Keep connection alive in background</string>
+    <string name="set_service_sum">Runs a foreground service with a persistent notification so MQTT stays connected when the app is closed.</string>
+    <string name="set_err_url">Broker URL must start with ssl:// or wss:// (tls:// also accepted)</string>
+    <string name="set_lang_h">Language / زبان</string>
+    <string name="set_demo_h">Demo fleet</string>
+    <string name="set_demo">Simulated 4-aircraft fleet</string>
+    <string name="set_demo_sum">Generates broadcast/sensors/status/position traffic so you can explore the app without hardware.</string>
+    <string name="set_account_h">Website account</string>
+    <string name="set_data_h">Data &amp; storage</string>
+    <string name="set_data_note">Tracks, device records and per-device history series are stored in the app database. Log rows are capped; history series are capped at 3000 points per device.</string>
+    <string name="set_clear_msgs">Clear feed log</string>
+    <string name="set_clear_hist">Clear history</string>
+    <string name="set_rows">%1$d log rows · %2$d history points</string>
+    <string name="set_rows_fmt">%1$d devices with tracks · %2$d devices total</string>
+    <string name="set_confirm_clear">Delete stored data?</string>
+    <string name="set_cleared">Cleared</string>
+    <string name="set_compat_h">Compatibility &amp; platform limits</string>
+    <string name="set_compat_rows">BLE Remote ID: Android 6+ — scan runs in the app. Background MQTT: Android 8+ via foreground service. Camera: all versions. RID uplink comes from the tracker itself; the phone only receives.</string>
+    <string name="set_deploy_h">Deploying</string>
+    <string name="set_deploy_note">Build the APK from source (see README) or via the included GitHub Actions workflow (build → artifact → install).</string>
+
+    <!-- misc -->
+    <string name="toast_connected">MQTT connected</string>
+    <string name="toast_disconnected">MQTT disconnected</string>
+    <string name="toast_demo_on">Demo fleet on</string>
+    <string name="toast_demo_off">Demo fleet off</string>
+    <string name="toast_scan_on">BLE scan started</string>
+    <string name="toast_scan_off">BLE scan stopped</string>
+    <string name="toast_cmdsent">Command sent</string>
+    <string name="toast_ble_needs_perm">Bluetooth permissions are required for BLE scanning.</string>
+    <string name="toast_ble_off">Bluetooth is off.</string>
+    <string name="misc_s">s</string>
+    <string name="misc_ms">ms</string>
+    <string name="back">Back</string>
+    <string name="notif_channel">MQTT connection</string>
+    <string name="notif_title">RID Observer</string>
+    <string name="notif_text">Background connection active (%1$s)</string>
+    <string name="notif_alert_channel">Alerts</string>
+    <string name="notif_alert">Alert: %1$s (%2$s)</string>
+</resources>

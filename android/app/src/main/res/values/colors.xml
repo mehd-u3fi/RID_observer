@@ -1,0 +1,17 @@
+<resources>
+    <color name="bg0">#04070D</color>
+    <color name="bg">#0A0F18</color>
+    <color name="panel">#101826</color>
+    <color name="panel2">#16212F</color>
+    <color name="line">#223049</color>
+    <color name="text">#EAF1FB</color>
+    <color name="mut">#8EA2BD</color>
+    <color name="acc">#4CC2FF</color>
+    <color name="acc2">#8F6BFF</color>
+    <color name="ok">#2EE58A</color>
+    <color name="warn">#FFC44D</color>
+    <color name="bad">#FF5D6D</color>
+    <color name="st0c">#9FB0C3</color>
+    <color name="icBg">#071019</color>
+    <color name="scanFrame">#4CC2FF</color>
+</resources>

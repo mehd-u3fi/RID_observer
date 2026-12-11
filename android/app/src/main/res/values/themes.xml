@@ -1,0 +1,79 @@
+<resources>
+    <style name="Theme.RIDObserver" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">@color/acc</item>
+        <item name="colorOnPrimary">@color/icBg</item>
+        <item name="colorSecondary">@color/acc2</item>
+        <item name="colorSurface">@color/panel</item>
+        <item name="colorSurfaceContainer">@color/panel2</item>
+        <item name="android:colorBackground">@color/bg0</item>
+        <item name="colorOnBackground">@color/text</item>
+        <item name="colorOnSurface">@color/text</item>
+        <item name="colorOutline">@color/line</item>
+        <item name="android:statusBarColor">@color/bg0</item>
+        <item name="android:navigationBarColor">@color/bg0</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+
+    <style name="Card">
+        <item name="android:background">@drawable/bg_card</item>
+        <item name="android:padding">14dp</item>
+        <item name="android:layout_marginBottom">12dp</item>
+    </style>
+    <style name="CardTitle">
+        <item name="android:textSize">12sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textAllCaps">true</item>
+        <item name="android:letterSpacing">0.08</item>
+        <item name="android:textColor">@color/mut</item>
+        <item name="android:layout_marginBottom">10dp</item>
+    </style>
+    <style name="Field">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:orientation">vertical</item>
+    </style>
+    <style name="FieldLabel">
+        <item name="android:textSize">12sp</item>
+        <item name="android:textColor">@color/mut</item>
+        <item name="android:paddingBottom">4dp</item>
+    </style>
+    <style name="FieldInput">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:background">@drawable/bg_input</item>
+        <item name="android:padding">10dp</item>
+        <item name="android:textColor">@color/text</item>
+        <item name="android:textColorHint">@color/mut</item>
+        <item name="android:textSize">14sp</item>
+    </style>
+    <style name="BtnPrimary">
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:padding">12dp</item>
+        <item name="android:textColor">@color/icBg</item>
+        <item name="android:background">@drawable/bg_btn_primary</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+    <style name="BtnGhost">
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:padding">12dp</item>
+        <item name="android:textColor">@color/text</item>
+        <item name="android:background">@drawable/bg_btn_ghost</item>
+    </style>
+    <style name="BtnDanger">
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:padding">12dp</item>
+        <item name="android:textColor">@color/bad</item>
+        <item name="android:background">@drawable/bg_btn_danger</item>
+    </style>
+    <style name="KvLabel">
+        <item name="android:textSize">13sp</item>
+        <item name="android:textColor">@color/mut</item>
+        <item name="android:layout_weight">0</item>
+    </style>
+    <style name="KvValue">
+        <item name="android:textSize">13sp</item>
+        <item name="android:textColor">@color/text</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:gravity">start</item>
+    </style>
+</resources>

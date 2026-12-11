@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="12dp">
+
+        <LinearLayout
+            android:id="@+id/statTiles"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:layout_marginBottom="12dp" />
+
+        <LinearLayout style="@style/Card" android:id="@+id/alertCard"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <TextView style="@style/CardTitle" android:text="@string/alerts_h"
+                android:layout_width="match_parent" android:layout_height="wrap_content" />
+
+            <LinearLayout android:id="@+id/alertList"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="vertical" />
+        </LinearLayout>
+
+        <LinearLayout style="@style/Card"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <TextView style="@style/CardTitle" android:text="@string/devices_h"
+                android:layout_width="match_parent" android:layout_height="wrap_content" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <Spinner android:id="@+id/devFilter"
+                    android:layout_width="0dp" android:layout_height="wrap_content"
+                    android:layout_weight="1" android:layout_marginEnd="8dp"
+                    android:background="@drawable/bg_input" />
+
+                <Spinner android:id="@+id/devSort"
+                    android:layout_width="0dp" android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_input" />
+            </LinearLayout>
+
+            <TextView android:id="@+id/devEmpty"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="@string/dev_none" android:textColor="@color/mut"
+                android:textSize="13sp" android:paddingTop="12dp" />
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/devList"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content" />
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>

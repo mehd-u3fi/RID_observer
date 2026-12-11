@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:id="@+id/nav_devices" android:icon="@drawable/ic_nav_devices" android:title="@string/tab_devices" />
+    <item android:id="@+id/nav_map" android:icon="@drawable/ic_nav_map" android:title="@string/tab_map" />
+    <item android:id="@+id/nav_rid" android:icon="@drawable/ic_nav_rid" android:title="@string/tab_rid" />
+    <item android:id="@+id/nav_scan" android:icon="@drawable/ic_nav_scan" android:title="@string/tab_scan" />
+    <item android:id="@+id/nav_commands" android:icon="@drawable/ic_nav_cmd" android:title="@string/tab_commands" />
+    <item android:id="@+id/nav_settings" android:icon="@drawable/ic_nav_settings" android:title="@string/tab_settings" />
+</menu>

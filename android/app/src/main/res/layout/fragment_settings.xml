@@ -1,0 +1,180 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="12dp">
+
+        <LinearLayout style="@style/Card"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <TextView style="@style/CardTitle" android:text="@string/set_broker_h"
+                android:layout_width="match_parent" android:layout_height="wrap_content" />
+
+            <LinearLayout style="@style/Field"
+                android:layout_width="match_parent" android:layout_height="wrap_content">
+                <TextView style="@style/FieldLabel" android:text="@string/set_url"
+                    android:layout_width="match_parent" android:layout_height="wrap_content" />
+                <EditText android:id="@+id/setUrl" style="@style/FieldInput"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:inputType="textUri" android:hint="@string/set_url_hint" />
+            </LinearLayout>
+
+            <LinearLayout style="@style/Field" android:paddingTop="8dp"
+                android:layout_width="match_parent" android:layout_height="wrap_content">
+                <TextView style="@style/FieldLabel" android:text="@string/set_user"
+                    android:layout_width="match_parent" android:layout_height="wrap_content" />
+                <EditText android:id="@+id/setUser" style="@style/FieldInput"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:inputType="text" />
+            </LinearLayout>
+
+            <LinearLayout style="@style/Field" android:paddingTop="8dp"
+                android:layout_width="match_parent" android:layout_height="wrap_content">
+                <TextView style="@style/FieldLabel" android:text="@string/set_pass"
+                    android:layout_width="match_parent" android:layout_height="wrap_content" />
+                <EditText android:id="@+id/setPass" style="@style/FieldInput"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:inputType="textPassword" />
+            </LinearLayout>
+
+            <CheckBox android:id="@+id/setTls"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="@string/set_tls" android:textColor="@color/text"
+                android:paddingTop="6dp" android:buttonTint="@color/acc" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:paddingTop="10dp">
+
+                <Button android:id="@+id/setConnect" style="@style/BtnPrimary"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/set_connect" />
+
+                <Button android:id="@+id/setDisconnect" style="@style/BtnDanger"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:text="@string/set_disconnect" />
+            </LinearLayout>
+
+            <TextView android:id="@+id/setState"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:textColor="@color/mut" android:textSize="13sp"
+                android:paddingTop="8dp" />
+
+            <TextView android:id="@+id/setMqttErr"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:textColor="@color/bad" android:textSize="12sp"
+                android:paddingTop="4dp" android:visibility="gone" />
+        </LinearLayout>
+
+        <LinearLayout style="@style/Card"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <CheckBox android:id="@+id/setService"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="@string/set_service" android:textColor="@color/text"
+                android:buttonTint="@color/acc" />
+
+            <TextView
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="@string/set_service_sum" android:textColor="@color/mut"
+                android:textSize="12sp" />
+
+            <CheckBox android:id="@+id/setDemo"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="@string/set_demo" android:textColor="@color/text"
+                android:paddingTop="10dp" android:buttonTint="@color/acc" />
+
+            <TextView
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="@string/set_demo_sum" android:textColor="@color/mut"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <LinearLayout style="@style/Card"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <TextView style="@style/CardTitle" android:text="@string/set_lang_h"
+                android:layout_width="match_parent" android:layout_height="wrap_content" />
+
+            <Spinner android:id="@+id/setLang"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:background="@drawable/bg_input" android:entries="@array/langs" />
+        </LinearLayout>
+
+        <LinearLayout style="@style/Card"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <TextView style="@style/CardTitle" android:text="@string/set_data_h"
+                android:layout_width="match_parent" android:layout_height="wrap_content" />
+
+            <TextView
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="@string/set_data_note" android:textColor="@color/mut"
+                android:textSize="12.5sp" />
+
+            <TextView android:id="@+id/setRows"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:textColor="@color/mut" android:textSize="12.5sp"
+                android:paddingTop="6dp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:paddingTop="10dp">
+
+                <Button android:id="@+id/setClearMsgs" style="@style/BtnDanger"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/set_clear_msgs" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout style="@style/Card"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <TextView style="@style/CardTitle" android:text="@string/set_compat_h"
+                android:layout_width="match_parent" android:layout_height="wrap_content" />
+
+            <TextView
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="@string/set_compat_rows" android:textColor="@color/mut"
+                android:textSize="12.5sp" />
+        </LinearLayout>
+
+        <LinearLayout style="@style/Card"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <TextView style="@style/CardTitle" android:text="@string/set_deploy_h"
+                android:layout_width="match_parent" android:layout_height="wrap_content" />
+
+            <TextView
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="@string/set_deploy_note" android:textColor="@color/mut"
+                android:textSize="12.5sp" />
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>

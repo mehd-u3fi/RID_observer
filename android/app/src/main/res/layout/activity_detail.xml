@@ -1,0 +1,141 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="12dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <Button android:id="@+id/detBack" style="@style/BtnGhost"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/back" />
+
+            <TextView android:id="@+id/detTitle"
+                android:layout_width="0dp" android:layout_height="wrap_content"
+                android:layout_weight="1" android:layout_marginStart="10dp"
+                android:textColor="@color/text" android:textSize="15sp" android:textStyle="bold"
+                android:singleLine="true" android:ellipsize="end" />
+        </LinearLayout>
+
+        <LinearLayout style="@style/Card"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <TextView style="@style/CardTitle" android:text="@string/det_h_track"
+                android:layout_width="match_parent" android:layout_height="wrap_content" />
+
+            <org.osmdroid.views.MapView android:id="@+id/detMap"
+                android:layout_width="match_parent"
+                android:layout_height="260dp"
+                android:background="@color/panel2" />
+
+            <TextView android:id="@+id/detMapInfo"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:textColor="@color/mut" android:textSize="12.5sp"
+                android:paddingTop="6dp" />
+        </LinearLayout>
+
+        <LinearLayout style="@style/Card"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <TextView style="@style/CardTitle" android:text="@string/hist_h"
+                android:layout_width="match_parent" android:layout_height="wrap_content" />
+
+            <LinearLayout android:id="@+id/histMetrics"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="horizontal" android:paddingBottom="6dp" />
+
+            <LinearLayout android:id="@+id/histRanges"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="horizontal" android:paddingBottom="8dp" />
+
+            <com.ridobserver.app.ui.ChartView android:id="@+id/detChart"
+                android:layout_width="match_parent"
+                android:layout_height="220dp"
+                android:background="@drawable/bg_chart" />
+
+            <TextView android:id="@+id/histN"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:textColor="@color/mut" android:textSize="12.5sp"
+                android:paddingTop="6dp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:paddingTop="8dp">
+
+                <Button android:id="@+id/histCsv" style="@style/BtnGhost"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/hist_excsv" />
+
+                <Button android:id="@+id/histClear" style="@style/BtnDanger"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:text="@string/hist_cleardev" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout style="@style/Card"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <TextView style="@style/CardTitle" android:text="@string/hist_trackh"
+                android:layout_width="match_parent" android:layout_height="wrap_content" />
+
+            <org.osmdroid.views.MapView android:id="@+id/histMap"
+                android:layout_width="match_parent"
+                android:layout_height="230dp"
+                android:background="@color/panel2" />
+
+            <SeekBar android:id="@+id/histSlider"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingTop="8dp" android:max="0"
+                android:progressTint="@color/acc" android:thumbTint="@color/acc" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical">
+
+                <Button android:id="@+id/histPlay" style="@style/BtnGhost"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/hist_play" />
+
+                <TextView android:id="@+id/histSlidLbl"
+                    android:layout_width="0dp" android:layout_height="wrap_content"
+                    android:layout_weight="1" android:gravity="end"
+                    android:textColor="@color/mut" android:textSize="12sp" />
+            </LinearLayout>
+
+            <TextView android:id="@+id/histTrackInfo"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:textColor="@color/mut" android:textSize="12.5sp" />
+        </LinearLayout>
+
+        <LinearLayout android:id="@+id/detBody"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical" />
+    </LinearLayout>
+</ScrollView>
