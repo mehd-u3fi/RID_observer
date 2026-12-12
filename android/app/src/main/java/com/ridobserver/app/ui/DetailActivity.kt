@@ -264,14 +264,14 @@ class DetailActivity : AppCompatActivity() {
             if (routeLine == null) {
                 routeLine = Polyline(detMap)
                 routeLine!!.outlinePaint.strokeWidth = 8f
-                detMap.overlays.add(routeLine)
+                detMap.overlays.add(routeLine!!)
             }
             routeLine!!.outlinePaint.color = col
             routeLine!!.setPoints(pts.map { GeoPoint(it.lat, it.lon) })
             if (routePin == null) {
                 routePin = Marker(detMap)
                 routePin!!.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                detMap.overlays.add(routePin)
+                detMap.overlays.add(routePin!!)
             }
             routePin!!.position = GeoPoint(pts.last().lat, pts.last().lon)
             routePin!!.icon = ContextCompat.getDrawable(this, R.drawable.ic_map_pin)!!.mutate().apply { setTint(col) }
@@ -413,7 +413,7 @@ class DetailActivity : AppCompatActivity() {
         if (histLine == null) {
             histLine = Polyline(histMap)
             histLine!!.outlinePaint.strokeWidth = 8f
-            histMap.overlays.add(histLine)
+            histMap.overlays.add(histLine!!)
         }
         histLine!!.outlinePaint.color = col
         histLine!!.setPoints(shown.map { GeoPoint(it.lat!!, it.lon!!) })
@@ -421,7 +421,7 @@ class DetailActivity : AppCompatActivity() {
             histStart = Marker(histMap)
             histStart!!.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
             histStart!!.icon = ContextCompat.getDrawable(this, R.drawable.ic_dot_green)
-            histMap.overlays.add(histStart)
+            histMap.overlays.add(histStart!!)
         }
         histStart!!.position = GeoPoint(shown.first().lat!!, shown.first().lon!!)
         if (idx < max) {
@@ -430,17 +430,17 @@ class DetailActivity : AppCompatActivity() {
                 histCut = Marker(histMap)
                 histCut!!.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
                 histCut!!.icon = ContextCompat.getDrawable(this, R.drawable.ic_dot_yellow)
-                histMap.overlays.add(histCut)
+                histMap.overlays.add(histCut!!)
             }
             histCut!!.position = GeoPoint(cp.lat!!, cp.lon!!)
         } else if (histCut != null) {
-            histMap.overlays.remove(histCut)
+            histMap.overlays.remove(histCut!!)
             histCut = null
         }
         if (histPin == null) {
             histPin = Marker(histMap)
             histPin!!.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-            histMap.overlays.add(histPin)
+            histMap.overlays.add(histPin!!)
         }
         histPin!!.position = GeoPoint(shown.last().lat!!, shown.last().lon!!)
         histPin!!.icon = ContextCompat.getDrawable(this, R.drawable.ic_map_pin)!!.mutate().apply { setTint(col) }

@@ -25,6 +25,9 @@ jobs:
       - name: Build debug APK
         run: gradle -p android assembleDebug --no-daemon
 
+      - name: Boot smoke test (Robolectric)
+        run: gradle -p android testDebugUnitTest --no-daemon
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
